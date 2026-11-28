@@ -1263,6 +1263,25 @@ def build_router(
     Account = Annotated[str, Depends(account)]
     add_owner_routes(router, account, looks)
 
+    def account_email(who: Account, authorization: Annotated[str | None, Header()] = None) -> str | None:
+        """Read the signed-in account's address from the token that was just accepted.
+
+        Args:
+            who: The verified account; asking for it first means a bad token answers 401 as everywhere.
+            authorization: The ``Authorization`` header.
+
+        Returns:
+            The address, or ``None``.
+        """
+        checker = verifier()
+        token = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
+        if checker is None or not token:
+            return None
+        try:
+            return checker.email(token)
+        except TokenError:
+            return None
+
     def service() -> OwnerBackend:
         """Get the owner service, or answer 503 when there is none.
 
@@ -1321,12 +1340,15 @@ def build_router(
         return MeOut(businesses=[_membership_out(m) for m in found])
 
     @router.post("/businesses", response_model=MembershipOut, status_code=201)
-    def create_business(who: Account, body: NewBusinessBody) -> MembershipOut:
+    def create_business(
+        who: Account, body: NewBusinessBody, address: Annotated[str | None, Depends(account_email)]
+    ) -> MembershipOut:
         """Create the signed-in account's business on the chosen plan.
 
         Args:
             who: The verified account.
             body: The sign-up details.
+            address: The account's sign-in address, from its token.
 
         Returns:
             The new membership, on the free plan with its trial.
@@ -1340,6 +1362,7 @@ def build_router(
             contact_email=body.contact_email,
             region=body.region,
             trial_plan=body.trial_plan,
+            account_email=address,
         )
         return _membership_out(answer(lambda: service().create_business(who, new)))
 

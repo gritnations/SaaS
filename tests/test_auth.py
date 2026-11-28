@@ -151,3 +151,34 @@ def test_the_issuer_is_derived_from_the_project_url() -> None:
     assert isinstance(built, JwksTokenVerifier)
     built._client = LocalKeyClient(KEY)  # type: ignore[assignment]
     assert built.verify(token()) == ACCOUNT
+
+
+@pytest.mark.parametrize(
+    ("claim", "expected"),
+    [
+        ("Owner@Example.com ", "owner@example.com"),
+        (None, None),
+        ("", None),
+        ("not-an-address", None),
+        ("two words@example.com", None),
+        ("a@" + "b" * 260 + ".com", None),
+        ("owner@exa\u0000mple.com", None),
+        (42, None),
+    ],
+)
+def test_the_sign_in_address_is_read_only_when_it_looks_usable(claim: Any, expected: str | None) -> None:
+    """The ``email`` claim of an accepted token, cleaned; anything else gives no address."""
+    assert verifier().email(token(email=claim)) == expected
+
+
+@pytest.mark.parametrize("bad", [{"exp": int(time.time()) - 3600}, {"is_anonymous": True}, {"aud": "anon"}])
+def test_no_address_is_read_from_a_refused_token(bad: dict[str, Any]) -> None:
+    """A token that would not sign anyone in gives no address either."""
+    with pytest.raises(TokenError):
+        verifier().email(token(email="owner@example.com", **bad))
+
+
+def test_no_address_is_read_from_a_token_signed_by_another_key() -> None:
+    """The signature is checked before the claim is used."""
+    with pytest.raises(TokenError):
+        verifier().email(token(key=OTHER_KEY, email="owner@example.com"))

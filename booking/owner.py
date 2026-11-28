@@ -215,6 +215,8 @@ class NewBusiness(BaseModel):
         region: One of :data:`REGIONS`; sets the business's time zone and currency.
         trial_plan: The paid plan to try for :data:`booking.service.TRIAL_DAYS` days, or ``None`` to start on the
             free plan without a trial.
+        account_email: The owner's sign-in address, from the verified sign-in token, or ``None``. Trial emails go
+            there.
     """
 
     model_config = STRICT
@@ -227,6 +229,7 @@ class NewBusiness(BaseModel):
     contact_email: OwnerEmail | None = None
     region: Annotated[str, StringConstraints(pattern=REGION_PATTERN)] = "uk"
     trial_plan: TrialPlan | None = "starter"
+    account_email: StoredEmail | None = None
 
 
 class OwnerBooking(BaseModel):
@@ -669,8 +672,8 @@ class OwnerService:
                     counter += 1
                 row: Any = connection.execute(
                     "INSERT INTO businesses (slug, name, business_type, business_type_other, plan, contact_email, "
-                    "time_zone, currency, trial_plan, trial_ends_at) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, "
+                    "time_zone, currency, account_email, trial_plan, trial_ends_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
                     "CASE WHEN %s::boolean THEN now() + make_interval(days => %s) END) "
                     "RETURNING id::text, trial_ends_at",
                     (
@@ -682,6 +685,7 @@ class OwnerService:
                         new.contact_email,
                         time_zone,
                         currency,
+                        new.account_email,
                         new.trial_plan,
                         new.trial_plan is not None,
                         TRIAL_DAYS,

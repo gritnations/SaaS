@@ -15,6 +15,7 @@ from helpers import ORIGIN, TRUSTED_HOST
 from api.main import ApiConfigError, create_api
 from booking.notify import Context, reminder_message
 from booking.reminders import RunResult
+from booking.trials import TrialRunResult
 from main import create_app
 from postgres import DatabaseUnavailableError
 
@@ -50,7 +51,39 @@ class FakeReminders:
         return RunResult(claimed=2, sent=1, failed=1)
 
 
-def client(reminders: FakeReminders | None, **overrides: str) -> TestClient:
+class FakeTrials:
+    """Records runs of the trial emails and returns fixed counts, or fails on demand.
+
+    Attributes:
+        runs: How many times :meth:`run` was called.
+        fail: When ``True``, :meth:`run` raises.
+    """
+
+    def __init__(self, fail: bool = False) -> None:
+        """Create the fake.
+
+        Args:
+            fail: Whether runs fail.
+        """
+        self.runs = 0
+        self.fail = fail
+
+    def run(self) -> TrialRunResult:
+        """Record a run.
+
+        Returns:
+            Fixed counts.
+
+        Raises:
+            DatabaseUnavailableError: When :attr:`fail` is set.
+        """
+        self.runs += 1
+        if self.fail:
+            raise DatabaseUnavailableError("The database is unavailable.")
+        return TrialRunResult(claimed=1, sent=1)
+
+
+def client(reminders: FakeReminders | None, trials: FakeTrials | None = None, **overrides: str) -> TestClient:
     """Build the full application around a fake reminder service.
 
     Args:
@@ -61,7 +94,8 @@ def client(reminders: FakeReminders | None, **overrides: str) -> TestClient:
         A test client.
     """
     environ = {"APP_ENV": "production", "ALLOWED_HOSTS": TRUSTED_HOST, "CORS_ALLOWED_ORIGINS": ORIGIN, **overrides}
-    return TestClient(create_app(environ, api=create_api(environ, reminders=reminders)), raise_server_exceptions=False)
+    api = create_api(environ, reminders=reminders, trials=trials)
+    return TestClient(create_app(environ, api=api), raise_server_exceptions=False)
 
 
 def test_the_route_answers_404_without_a_token() -> None:
@@ -87,8 +121,27 @@ def test_the_right_token_runs_the_reminders() -> None:
     fake = FakeReminders()
     response = client(fake, REMINDERS_TOKEN=TOKEN).post(PATH, headers={"Authorization": f"Bearer {TOKEN}"})
     assert response.status_code == 200
-    assert response.json() == {"claimed": 2, "sent": 1, "skipped": 0, "failed": 1, "dropped": 0}
+    assert response.json() == {"claimed": 2, "sent": 1, "skipped": 0, "failed": 1, "dropped": 0, "trials": None}
     assert fake.runs == 1
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_the_run_also_sends_the_trial_emails(fail: bool) -> None:
+    """The trial emails run after the reminders; if they fail, the reminder counts are still answered."""
+    reminders, trials = FakeReminders(), FakeTrials(fail=fail)
+    response = client(reminders, trials, REMINDERS_TOKEN=TOKEN).post(PATH, headers={"Authorization": f"Bearer {TOKEN}"})
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["claimed"], body["sent"], reminders.runs, trials.runs) == (2, 1, 1, 1)
+    expected = None if fail else {"claimed": 1, "sent": 1, "skipped": 0, "failed": 0, "dropped": 0}
+    assert body["trials"] == expected
+
+
+def test_a_wrong_token_runs_no_trial_emails() -> None:
+    """The same token guards both."""
+    trials = FakeTrials()
+    response = client(FakeReminders(), trials, REMINDERS_TOKEN=TOKEN).post(PATH, headers={"Authorization": "Bearer x"})
+    assert (response.status_code, trials.runs) == (401, 0)
 
 
 def test_an_unavailable_database_answers_503() -> None:
