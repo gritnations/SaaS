@@ -50,7 +50,8 @@ async function create(event) {
   say("form-msg", "");
   if (!validate()) return;
   const type = input("type").value;
-  const start = document.querySelector('input[name="start"]:checked').value;
+  // Starter is preselected; if nothing is selected after all, it is what the API assumes too.
+  const start = document.querySelector('input[name="start"]:checked')?.value || "starter";
   const button = input("create");
   button.disabled = true;
   button.textContent = "Setting up…";
