@@ -68,6 +68,7 @@ from contracts import (
     StoredPhone,
     StoredReminderNote,
     TimeZoneName,
+    TrialPlan,
     Weekday,
     WindowDays,
     from_row,
@@ -114,7 +115,7 @@ PLANS = ("free", "starter", "pro")
 """Every plan. Matches the database check."""
 
 SIGNUP_PLANS = ("free",)
-"""Plans a business can start on. Every business starts free with a trial and upgrades later."""
+"""Plans a business can start on. A paid plan is chosen later; at sign-up it can only be tried."""
 
 PLAN_PRICES = {"starter": ("Starter", 900), "pro": ("Pro", 2900)}
 """``plan -> (display name, monthly price in pence)`` for the paid plans. Test placeholders until the real
@@ -183,6 +184,7 @@ class Membership(BaseModel):
         online_payments: The plan, or the trial, includes online payments now.
         plan_ends_at: When a cancelled paid plan ends, or ``None``.
         time_zone: The business's IANA time zone, which the owner screens show its dates in.
+        trial_plan: The paid plan the trial is of, or ``None`` when the business started without a trial.
     """
 
     model_config = STRICT
@@ -197,6 +199,7 @@ class Membership(BaseModel):
     online_payments: bool = False
     plan_ends_at: AwareDatetime | None = None
     time_zone: TimeZoneName = "Europe/London"
+    trial_plan: TrialPlan | None = None
 
 
 class NewBusiness(BaseModel):
@@ -210,6 +213,8 @@ class NewBusiness(BaseModel):
         plan: One of :data:`SIGNUP_PLANS`.
         contact_email: Where booking emails go, or ``None``.
         region: One of :data:`REGIONS`; sets the business's time zone and currency.
+        trial_plan: The paid plan to try for :data:`booking.service.TRIAL_DAYS` days, or ``None`` to start on the
+            free plan without a trial.
     """
 
     model_config = STRICT
@@ -221,6 +226,7 @@ class NewBusiness(BaseModel):
     plan: Plan = "free"
     contact_email: OwnerEmail | None = None
     region: Annotated[str, StringConstraints(pattern=REGION_PATTERN)] = "uk"
+    trial_plan: TrialPlan | None = "starter"
 
 
 class OwnerBooking(BaseModel):
@@ -596,7 +602,7 @@ class OwnerService:
         with self._database.connection() as connection:
             rows = connection.execute(
                 "SELECT b.slug, b.name, m.role, m.display_name, b.plan, b.plan_status, b.trial_ends_at, b.plan_ends_at, "
-                "b.time_zone "
+                "b.time_zone, b.trial_plan "
                 "FROM business_members m JOIN businesses b ON b.id = m.business_id "
                 "WHERE m.user_id = %s ORDER BY b.name",
                 (account,),
@@ -614,6 +620,7 @@ class OwnerService:
                 online_payments=online_payments_allowed(r[4], r[6], now),
                 plan_ends_at=r[7],
                 time_zone=r[8],
+                trial_plan=r[9],
             )
             for r in rows
         ]
@@ -622,8 +629,8 @@ class OwnerService:
         """Create the account's business with sensible defaults, in one transaction.
 
         The business gets a unique slug from its name, Monday to Friday 09:00 to 17:00, one free 30-minute
-        service, the time zone and currency of the chosen region, payment at the venue, the account as its owner,
-        the free plan and a :data:`booking.service.TRIAL_DAYS`-day trial of the paid features.
+        service, the time zone and currency of the chosen region, payment at the venue, the account as its owner and
+        the free plan. When a paid plan is chosen to try, a :data:`booking.service.TRIAL_DAYS`-day trial of it starts.
 
         Args:
             account: The verified account identifier.
@@ -662,8 +669,9 @@ class OwnerService:
                     counter += 1
                 row: Any = connection.execute(
                     "INSERT INTO businesses (slug, name, business_type, business_type_other, plan, contact_email, "
-                    "time_zone, currency, trial_ends_at) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now() + make_interval(days => %s)) "
+                    "time_zone, currency, trial_plan, trial_ends_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, "
+                    "CASE WHEN %s::boolean THEN now() + make_interval(days => %s) END) "
                     "RETURNING id::text, trial_ends_at",
                     (
                         slug,
@@ -674,6 +682,8 @@ class OwnerService:
                         new.contact_email,
                         time_zone,
                         currency,
+                        new.trial_plan,
+                        new.trial_plan is not None,
                         TRIAL_DAYS,
                     ),
                 ).fetchone()
@@ -704,8 +714,9 @@ class OwnerService:
             plan=new.plan,
             plan_status="active",
             trial_ends_at=trial_ends_at,
-            online_payments=True,
+            online_payments=online_payments_allowed(new.plan, trial_ends_at, datetime.now(UTC)),
             time_zone=time_zone,
+            trial_plan=new.trial_plan,
         )
 
     def bookings(self, account: str, slug: str, start: date, days: int) -> tuple[Business, list[OwnerBooking]]:

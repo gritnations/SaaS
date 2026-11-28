@@ -50,6 +50,7 @@ async function create(event) {
   say("form-msg", "");
   if (!validate()) return;
   const type = input("type").value;
+  const start = document.querySelector('input[name="start"]:checked').value;
   const button = input("create");
   button.disabled = true;
   button.textContent = "Setting up…";
@@ -61,6 +62,7 @@ async function create(event) {
       business_type_other: type === "other" ? input("other").value.trim() : null,
       owner_name: input("owner").value.trim(),
       plan: "free",
+      trial_plan: start === "free" ? null : start,
       contact_email: sessionEmail() || null,
       region: input("region").value,
     },

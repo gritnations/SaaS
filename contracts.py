@@ -171,6 +171,9 @@ PaymentStatus = Literal["not_required", "awaiting", "paid", "at_venue", "refunde
 Plan = Literal["free", "starter", "pro"]
 """A business's plan. Must equal the database's check list on ``businesses.plan``."""
 
+TrialPlan = Literal["starter", "pro"]
+"""The paid plan a business's trial is of. Must equal the database's check list on ``businesses.trial_plan``."""
+
 PriceMinor = Annotated[int, Field(ge=0, le=MAX_AMOUNT_MINOR)]
 """A service's price in minor units. ``0`` means free."""
 

@@ -63,6 +63,7 @@ from contracts import (
     OwnerName,
     OwnerServiceName,
     ReminderEarlyHours,
+    TrialPlan,
     clean_email,
     clean_name,
     clean_note,
@@ -333,6 +334,7 @@ class MembershipOut(BaseModel):
         online_payments: The plan, or the trial, includes online payments now.
         plan_ends_at: When a cancelled paid plan ends, ISO 8601, or ``None``.
         time_zone: The business's IANA time zone, for showing its dates.
+        trial_plan: ``starter`` or ``pro``, the plan the trial is of, or ``None``.
     """
 
     slug: str
@@ -345,6 +347,7 @@ class MembershipOut(BaseModel):
     online_payments: bool = False
     plan_ends_at: str | None = None
     time_zone: str = "Europe/London"
+    trial_plan: str | None = None
 
 
 class NewBusinessBody(BaseModel):
@@ -355,7 +358,9 @@ class NewBusinessBody(BaseModel):
         business_type: The kind of business.
         business_type_other: A short description, required when the type is ``other``.
         owner_name: The owner's name. Private.
-        plan: ``free``: every business starts free with a trial and upgrades later.
+        plan: ``free``: a paid plan is chosen later.
+        trial_plan: ``starter`` or ``pro`` to try that plan, or ``null`` to start on the free plan without a trial.
+            Left out, it is ``starter``, which older pages rely on.
         contact_email: Where booking emails go. Optional.
         region: Where the business is: sets its time zone and currency. Fixed after sign-up.
     """
@@ -369,6 +374,7 @@ class NewBusinessBody(BaseModel):
     plan: Literal["free"] = "free"
     contact_email: Annotated[str, StringConstraints(max_length=254)] | None = None
     region: Annotated[str, StringConstraints(pattern=REGION_PATTERN)] = "uk"
+    trial_plan: TrialPlan | None = "starter"
 
     @field_validator("business_type_other", "contact_email")
     @classmethod
@@ -1204,6 +1210,7 @@ def _membership_out(found: Membership) -> MembershipOut:
         online_payments=found.online_payments,
         plan_ends_at=found.plan_ends_at.isoformat() if found.plan_ends_at else None,
         time_zone=found.time_zone,
+        trial_plan=found.trial_plan,
     )
 
 
@@ -1332,6 +1339,7 @@ def build_router(
             plan=body.plan,
             contact_email=body.contact_email,
             region=body.region,
+            trial_plan=body.trial_plan,
         )
         return _membership_out(answer(lambda: service().create_business(who, new)))
 
