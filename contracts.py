@@ -50,6 +50,7 @@ __all__ = [
     "OwnerBusinessType",
     "OwnerEmail",
     "OwnerName",
+    "OwnerReminderNote",
     "OwnerServiceName",
     "PHONE_PATTERN",
     "PaidAmountMinor",
@@ -59,7 +60,9 @@ __all__ = [
     "PriceMinor",
     "ProviderId",
     "ProviderName",
+    "REMINDER_NOTE_MAX_LENGTH",
     "Reference",
+    "ReminderEarlyHours",
     "ReportedAmountMinor",
     "ReturnUrl",
     "Role",
@@ -75,15 +78,18 @@ __all__ = [
     "StoredEmail",
     "StoredLink",
     "StoredPhone",
+    "StoredReminderNote",
     "TextRefusedError",
     "TimeOffNote",
     "TimeZoneName",
+    "TrialPlan",
     "Weekday",
     "WindowDays",
     "clean_business_name",
     "clean_email",
     "clean_name",
     "clean_note",
+    "clean_reminder_note",
     "from_row",
     "scripts",
 ]
@@ -170,6 +176,9 @@ PaymentStatus = Literal["not_required", "awaiting", "paid", "at_venue", "refunde
 
 Plan = Literal["free", "starter", "pro"]
 """A business's plan. Must equal the database's check list on ``businesses.plan``."""
+
+TrialPlan = Literal["starter", "pro"]
+"""The paid plan a business's trial is of. Must equal the database's check list on ``businesses.trial_plan``."""
 
 PriceMinor = Annotated[int, Field(ge=0, le=MAX_AMOUNT_MINOR)]
 """A service's price in minor units. ``0`` means free."""

@@ -228,3 +228,38 @@ body.signup {
 .beam-inner .btn + .btn {
   margin-top: 6px;
 }
+
+.plan-pick {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.plan-pick legend {
+  margin-bottom: 10px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.plan-pick .check {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.plan-pick .check:has(input:checked) {
+  border-color: var(--mint);
+}
+
+.plan-pick .check strong {
+  display: block;
+  font-size: 14px;
+}
+
+.plan-pick p {
+  margin: 0;
+}

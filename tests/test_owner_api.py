@@ -464,6 +464,7 @@ def test_me_lists_the_accounts_businesses() -> None:
                 "plan": "free",
                 "plan_status": "active",
                 "trial_ends_at": None,
+                "trial_plan": None,
                 "online_payments": False,
                 "plan_ends_at": None,
                 "time_zone": "Asia/Riyadh",
@@ -771,4 +772,33 @@ def test_unusable_reminder_changes_are_rejected(body: dict[str, Any]) -> None:
     """Wrong types, other timings, links and extra fields never reach the service."""
     owners = FakeOwners()
     assert signed_in(owners).patch(REMINDER_PATH, headers=GOOD, json=body).status_code == 422
+    assert owners.calls == []
+
+
+SIGN_UP = {"name": "New Company", "business_type": "salon", "owner_name": "Sample Owner"}
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({}, "starter"),
+        ({"trial_plan": "starter"}, "starter"),
+        ({"trial_plan": "pro"}, "pro"),
+        ({"trial_plan": None}, None),
+    ],
+)
+def test_sign_up_passes_the_chosen_trial(body: dict[str, Any], expected: str | None) -> None:
+    """Starter or Pro is passed on, ``null`` starts without a trial, and older pages that send nothing get Starter."""
+    owners = FakeOwners()
+    response = signed_in(owners).post("/owner/businesses", headers=GOOD, json={**SIGN_UP, **body})
+    assert response.status_code == 201
+    assert owners.calls[0][1][1].trial_plan == expected
+    assert owners.calls[0][1][1].plan == "free"
+
+
+@pytest.mark.parametrize("body", [{"trial_plan": "free"}, {"trial_plan": "gold"}, {"trial_plan": ""}, {"plan": "pro"}])
+def test_sign_up_refuses_other_trials_and_starting_on_a_paid_plan(body: dict[str, Any]) -> None:
+    """Only the two paid plans can be tried, and sign-up never starts a paid plan."""
+    owners = FakeOwners()
+    assert signed_in(owners).post("/owner/businesses", headers=GOOD, json={**SIGN_UP, **body}).status_code == 422
     assert owners.calls == []

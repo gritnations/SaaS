@@ -27,7 +27,7 @@
           confirmed</span
         >
         <h1 id="setup-h" class="ln-in d2 ln-grad">Set up your business</h1>
-        <p class="lead ln-in d3">Check your details. Your 14-day Starter trial starts when you continue.</p>
+        <p class="lead ln-in d3">Check your details and choose how to start. No card needed.</p>
 
         <div class="beam-card ln-in d4">
           <div class="ln-beam" aria-hidden="true"></div>
@@ -83,6 +83,29 @@
               <input id="owner" type="text" autocomplete="name" maxlength="100" required />
               <span class="error" id="owner-err" hidden></span>
             </label>
+
+            <fieldset class="plan-pick">
+              <legend>How would you like to start?</legend>
+              <label class="check" for="start-starter">
+                <input type="radio" name="start" id="start-starter" value="starter" checked />
+                <span
+                  ><strong>Starter, free for 14 days</strong>Card payments, an earlier reminder, days off and booking
+                  rules.</span
+                >
+              </label>
+              <label class="check" for="start-pro">
+                <input type="radio" name="start" id="start-pro" value="pro" />
+                <span
+                  ><strong>Pro, free for 14 days</strong>Everything in Starter, plus your own page design and website
+                  button.</span
+                >
+              </label>
+              <label class="check" for="start-free">
+                <input type="radio" name="start" id="start-free" value="free" />
+                <span><strong>Free, for ever</strong>Your booking page and a reminder the day before.</span>
+              </label>
+              <p class="small muted">After a trial you're on the Free plan unless you upgrade.</p>
+            </fieldset>
 
             <p class="notice warn" id="form-msg" role="alert" hidden></p>
             <button class="btn block gn-cta" type="submit" id="create">Continue to your dashboard</button>

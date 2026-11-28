@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from psycopg import errors
 from pydantic import ValidationError
 
 from booking.owner import ConflictError, InvalidChangeError, NewBusiness, OwnerService, slugify
@@ -214,3 +215,28 @@ def test_each_region_sets_its_zone_and_currency_and_an_unknown_one_is_refused(da
 def test_slugify(name: str, slug: str) -> None:
     """Names become safe slugs, with a fallback for names that give too little."""
     assert slugify(name) == slug
+
+
+@pytest.mark.parametrize("chosen", ["starter", "pro", None])
+def test_the_chosen_trial_is_stored(database: Database, chosen: str | None) -> None:
+    """A trial of Starter or Pro runs for fourteen days; starting free gives no trial. The plan is free either way."""
+    owners = OwnerService(database)
+    account = str(uuid.uuid4())
+    details = new(f"Signup Test {secrets.token_hex(3)} Trial").model_copy(update={"trial_plan": chosen})
+    made = owners.create_business(account, details)
+    [found] = owners.memberships(account)
+    assert (made.plan, made.trial_plan) == ("free", chosen)
+    assert (found.plan, found.trial_plan, found.trial_ends_at) == ("free", chosen, made.trial_ends_at)
+    if chosen is None:
+        assert made.trial_ends_at is None
+    else:
+        assert made.trial_ends_at is not None
+        assert timedelta(days=13, hours=23) < made.trial_ends_at - datetime.now(UTC) <= timedelta(days=14)
+
+
+def test_the_database_refuses_another_trial_plan(database: Database) -> None:
+    """Only starter, pro or nothing can be stored."""
+    owners = OwnerService(database)
+    made = owners.create_business(str(uuid.uuid4()), new(f"Signup Test {secrets.token_hex(3)} Check"))
+    with pytest.raises(errors.CheckViolation), database.connection() as connection:
+        connection.execute("UPDATE businesses SET trial_plan = 'free' WHERE slug = %s", (made.slug,))

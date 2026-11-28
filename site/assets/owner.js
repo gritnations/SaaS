@@ -157,7 +157,7 @@ export function describePlan(b) {
   const now = new Date();
   const trialLeft = b.trial_ends_at ? Math.ceil((new Date(b.trial_ends_at) - now) / 86400000) : 0;
   const onTrial = b.plan === "free" && trialLeft > 0;
-  const name = onTrial ? "Starter trial" : PLAN_NAMES[b.plan] || b.plan;
+  const name = onTrial ? `${PLAN_NAMES[b.trial_plan] || "Starter"} trial` : PLAN_NAMES[b.plan] || b.plan;
   if (onTrial) {
     return {
       name,
