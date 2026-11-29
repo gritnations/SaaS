@@ -10,7 +10,7 @@ Routes:
     * ``/businesses/{business}/...``: public booking routes, defined in ``api.booking``.
     * ``/owner/...``: signed-in owner routes, defined in ``api.owner``.
     * ``/businesses/{business}/bookings/{reference}/...``: manage-link routes, defined in ``api.manage``.
-    * ``POST /internal/reminders/run``: sends the reminder emails that are due. Called by a clock outside the
+    * ``POST /internal/reminders/run``: sends the reminder and trial emails that are due. Called by a clock outside the
       API with ``Authorization: Bearer <REMINDERS_TOKEN>``. It answers 404 and does nothing when that token is
       not set. Like ``/metrics``, it is still listed in the development OpenAPI document.
 
@@ -62,6 +62,7 @@ from booking.owner import OwnerService
 from booking.payments import PaymentsBackend, PaymentService
 from booking.reminders import ReminderService, RunResult
 from booking.service import BookingBackend, BookingService
+from booking.trials import TrialNoticeService, TrialRunResult
 from mail import mailer_from_environment, sender_domain
 from payments.base import (
     ORDER_REFERENCE_PATTERN,
@@ -123,6 +124,28 @@ class ReminderBackend(Protocol):
             Counts of what the run did.
         """
         ...
+
+
+class TrialBackend(Protocol):
+    """What the reminder route needs from the trial emails. Tests substitute a fake."""
+
+    def run(self) -> TrialRunResult:
+        """See :meth:`booking.trials.TrialNoticeService.run`.
+
+        Returns:
+            Counts of what the run did.
+        """
+        ...
+
+
+class ReminderRunOut(RunResult):
+    """The answer to a run: the reminder counts, and the trial email counts.
+
+    Attributes:
+        trials: What happened to the trial emails, or ``None`` when they did not run.
+    """
+
+    trials: TrialRunResult | None = None
 
 
 class StatusOut(BaseModel):
@@ -284,6 +307,7 @@ def create_api(
     billing: BillingBackend | None = None,
     reminders: ReminderBackend | None = None,
     looks: look_routes.LookBackend | None = None,
+    trials: TrialBackend | None = None,
 ) -> FastAPI:
     """Build the API application.
 
@@ -358,6 +382,8 @@ def create_api(
             manage = ManageService(probe, notifier=notifier, refunds=refunds)
         if reminders is None:
             reminders = ReminderService(probe, notifier)
+        if trials is None:
+            trials = TrialNoticeService(probe, notifier, site_url)
         if looks is None:
             looks = LookService(probe)
     if verifier is None:
@@ -484,15 +510,15 @@ def create_api(
                 )
         return PlainTextResponse(metrics.render(), media_type=METRICS_MEDIA_TYPE)
 
-    @api.post("/internal/reminders/run", response_model=RunResult)
-    def run_reminders(authorization: Annotated[str | None, Header()] = None) -> RunResult:
-        """Send the reminder emails that are due.
+    @api.post("/internal/reminders/run", response_model=ReminderRunOut)
+    def run_reminders(authorization: Annotated[str | None, Header()] = None) -> ReminderRunOut:
+        """Send the reminder emails that are due, then the trial emails.
 
         Args:
             authorization: The ``Authorization`` request header, if any.
 
         Returns:
-            Counts of what the run did.
+            Counts of what the run did. A failure of the trial emails is logged and does not fail the run.
 
         Raises:
             HTTPException: 404 when ``REMINDERS_TOKEN`` is not set. 401 when the token is missing or wrong.
@@ -505,9 +531,16 @@ def create_api(
         if reminders is None:
             raise HTTPException(status_code=503, detail="Try again later.")
         try:
-            return reminders.run()
+            reminded = reminders.run()
         except DatabaseUnavailableError:
             raise HTTPException(status_code=503, detail="Try again later.") from None
+        told: TrialRunResult | None = None
+        if trials is not None:
+            try:
+                told = trials.run()
+            except Exception as exc:  # noqa: BLE001 (the reminders have run; the next run tries the trial emails again)
+                LOGGER.warning("trial email run failed (%s)", type(exc).__name__)
+        return ReminderRunOut(**reminded.model_dump(), trials=told)
 
     @api.post("/payments/{provider}/checkout", response_model=CheckoutOut)
     def checkout(provider: ProviderName, body: CheckoutBody) -> CheckoutOut:

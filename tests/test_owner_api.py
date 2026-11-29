@@ -97,6 +97,21 @@ class FakeVerifier:
             raise TokenError("The token is not valid.")
         return ACCOUNT
 
+    def email(self, token: str) -> str | None:
+        """Give the test account's address for ``good-token`` only.
+
+        Args:
+            token: The bearer token.
+
+        Returns:
+            The address.
+
+        Raises:
+            TokenError: For any other token.
+        """
+        self.verify(token)
+        return "owner@example.com"
+
 
 class FakeOwners:
     """An owner service answering from fixed data, recording calls, or raising a chosen outcome.
@@ -802,3 +817,13 @@ def test_sign_up_refuses_other_trials_and_starting_on_a_paid_plan(body: dict[str
     owners = FakeOwners()
     assert signed_in(owners).post("/owner/businesses", headers=GOOD, json={**SIGN_UP, **body}).status_code == 422
     assert owners.calls == []
+
+
+def test_sign_up_records_the_address_from_the_token_not_the_body() -> None:
+    """The service receives the verified address; a body cannot supply one."""
+    owners = FakeOwners()
+    assert signed_in(owners).post("/owner/businesses", headers=GOOD, json=SIGN_UP).status_code == 201
+    assert owners.calls[0][1][1].account_email == "owner@example.com"
+    refused = {**SIGN_UP, "account_email": "other@example.com"}
+    assert signed_in(owners).post("/owner/businesses", headers=GOOD, json=refused).status_code == 422
+    assert len(owners.calls) == 1

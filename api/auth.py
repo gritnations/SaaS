@@ -23,6 +23,8 @@ from typing import Any, Protocol
 
 import jwt
 
+from contracts import EMAIL_PATTERN
+
 SUPABASE_URL_ENV = "SUPABASE_URL"
 AUDIENCE = "authenticated"
 ALGORITHMS = ["ES256", "RS256"]
@@ -54,6 +56,17 @@ class TokenVerifier(Protocol):
         """
         ...
 
+    def email(self, token: str) -> str | None:
+        """Read the account's sign-in address from a token, after the same checks as :meth:`verify`.
+
+        Args:
+            token: The bearer token.
+
+        Returns:
+            The address, or ``None`` when the token names none that looks usable.
+        """
+        ...
+
 
 def account_from_claims(claims: Mapping[str, Any]) -> str:
     """Read the account identifier from verified claims.
@@ -73,6 +86,26 @@ def account_from_claims(claims: Mapping[str, Any]) -> str:
         return str(uuid.UUID(str(claims.get("sub", ""))))
     except ValueError:
         raise TokenError("The token names no account.") from None
+
+
+def email_from_claims(claims: Mapping[str, Any]) -> str | None:
+    """Read the sign-in address from verified claims.
+
+    The identity provider issues a session only for a confirmed address, so the claim is the owner's own.
+
+    Args:
+        claims: The token's claims, after signature, expiry, issuer and audience checks.
+
+    Returns:
+        The ``email`` claim in lower case, or ``None`` when it is missing or not shaped like an address.
+    """
+    value = claims.get("email")
+    if not isinstance(value, str):
+        return None
+    address = value.strip().lower()
+    if len(address) > 254 or not re.fullmatch(EMAIL_PATTERN, address) or not address.isprintable():
+        return None
+    return address
 
 
 class JwksTokenVerifier:
@@ -105,6 +138,36 @@ class JwksTokenVerifier:
             TokenError: If the token is not acceptable for any reason, including when the keys cannot be
                 fetched. The message never contains the token.
         """
+        return account_from_claims(self._claims(token))
+
+    def email(self, token: str) -> str | None:
+        """Read the sign-in address from a token, after the same checks as :meth:`verify`.
+
+        Args:
+            token: The bearer token.
+
+        Returns:
+            The address, or ``None``.
+
+        Raises:
+            TokenError: If the token is not acceptable.
+        """
+        claims = self._claims(token)
+        account_from_claims(claims)
+        return email_from_claims(claims)
+
+    def _claims(self, token: str) -> Mapping[str, Any]:
+        """Decode a token whose signature, expiry, issuer and audience all check out.
+
+        Args:
+            token: The bearer token.
+
+        Returns:
+            The claims.
+
+        Raises:
+            TokenError: If the token is not acceptable.
+        """
         try:
             key = self._client.get_signing_key_from_jwt(token)
             claims = jwt.decode(
@@ -118,7 +181,7 @@ class JwksTokenVerifier:
             )
         except (jwt.PyJWTError, jwt.PyJWKClientError):
             raise TokenError("The token is not valid.") from None
-        return account_from_claims(claims)
+        return claims
 
 
 def verifier_from_environment(environ: Mapping[str, str]) -> TokenVerifier | None:

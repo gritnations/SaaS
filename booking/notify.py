@@ -8,6 +8,7 @@ Who receives what:
     * ``confirmed``: the customer (details, calendar file, manage link) and the business's contact email.
     * ``cancelled``: the customer, and the business unless the business cancelled it itself.
     * ``moved``: the customer (new time, updated calendar file, manage link) and the business.
+    * ``trial_started``, ``trial_ending`` and ``trial_ended``: the business's owner, sent by ``booking.trials``.
     * ``reminder`` and ``reminder_early``: the customer only; the first about 24 hours before, sent by ``booking.reminders``. It has no manage
       link, because only the link's hash is stored; it points to the link in the confirmation email.
 
@@ -44,6 +45,7 @@ from contracts import (
     StoredPhone,
     StoredReminderNote,
     TimeZoneName,
+    TrialPlan,
 )
 from mail import Attachment, Mailer, MailError, Message, has_controls
 from postgres import Database, DatabaseUnavailableError
@@ -59,6 +61,101 @@ ReminderKind = Literal["reminder", "reminder_early"]
 
 ReminderOutcome = Literal["sent", "skipped", "failed", "dropped"]
 """What happened to one reminder: see :meth:`Notifier.reminder`."""
+
+
+TrialNotice = Literal["ended", "ending", "started"]
+"""The emails about a trial, the most pressing first. Values of ``trial_notices.kind``."""
+
+_TRIAL_INCLUDES = {
+    "starter": "Card payments, an earlier reminder, days off and booking rules",
+    "pro": "Everything in Starter, plus your own page design and website button",
+}
+
+
+class TrialContext(BaseModel):
+    """Everything one email about a trial needs.
+
+    Attributes:
+        kind: Which email.
+        business_name: The business's display name.
+        time_zone: IANA time zone for showing the date.
+        plan: The paid plan being tried.
+        plan_name: Its display name.
+        price: Its monthly price, as people read it.
+        ends_at: When the trial ends or ended.
+        recipient: The owner's address.
+        owner_site: Where the owner pages are, or ``None`` to leave the button out.
+    """
+
+    model_config = STRICT
+
+    kind: TrialNotice
+    business_name: BusinessName
+    time_zone: TimeZoneName
+    plan: TrialPlan
+    plan_name: Annotated[str, StringConstraints(min_length=1, max_length=40)]
+    price: Annotated[str, StringConstraints(min_length=1, max_length=20)]
+    ends_at: AwareDatetime
+    recipient: StoredEmail
+    owner_site: ReturnUrl | None
+
+
+def trial_message(context: TrialContext) -> Message:
+    """Build the owner's email about a trial.
+
+    Args:
+        context: The trial.
+
+    Returns:
+        The message.
+    """
+    local = context.ends_at.astimezone(ZoneInfo(context.time_zone))
+    ends = f"{local.day} {local:%B %Y} at {local:%H:%M}"
+    plan = context.plan_name
+    keep = f"Choose {plan} on your Plan page, {context.price} a month"
+    if context.kind == "started":
+        subject = f"Your {plan} trial has started"
+        intro = f"{context.business_name} is trying {plan} free for 14 days. No card is needed."
+        rows = [
+            ("Includes", _TRIAL_INCLUDES[context.plan]),
+            ("Trial ends", ends),
+            ("Afterwards", "The Free plan, free for ever, unless you choose a paid plan"),
+            (f"To keep {plan}", keep),
+        ]
+    elif context.kind == "ending":
+        subject = f"Your {plan} trial ends on {local.day} {local:%B}"
+        intro = f"The {plan} trial for {context.business_name} is nearly over."
+        rows = [
+            ("Trial ends", ends),
+            (f"To keep {plan}", keep),
+            (
+                "If you do nothing",
+                "You move to the Free plan, free for ever. Your bookings and settings are kept; the earlier reminder "
+                "and your own page design switch off",
+            ),
+        ]
+    else:
+        subject = f"Your {plan} trial has ended"
+        intro = f"{context.business_name} is now on the Free plan, free for ever. The trial cost nothing."
+        rows = [
+            ("Trial ended", ends),
+            ("Kept", "Your bookings and settings"),
+            ("Switched off", "The earlier reminder and your own page design"),
+            (f"To get {plan} back", keep),
+        ]
+    link = ("Open your Plan page", f"{context.owner_site}/app/plan/") if context.owner_site else None
+    footer = (
+        "You get this because you set up a business account."
+        if context.kind == "ended"
+        else "Choosing a paid plan starts payment straight away."
+    )
+    return Message(
+        to=context.recipient,
+        subject=subject_line(subject),
+        html=_page(subject, intro, rows, link, footer),
+        text=_text(subject, intro, rows, link, footer),
+        reply_to=None,
+    )
 
 
 class NotifyConfigError(RuntimeError):
@@ -535,13 +632,13 @@ class Notifier:
         return str(row[0]), context
 
     def _record(
-        self, business_id: str, booking_id: str, kind: str, role: str, status: str, provider_id: str, error: str
+        self, business_id: str, booking_id: str | None, kind: str, role: str, status: str, provider_id: str, error: str
     ) -> None:
         """Record one attempt in the email log. Failures to record are logged, not raised.
 
         Args:
             business_id: The business.
-            booking_id: The booking.
+            booking_id: The booking, or ``None`` for an email that concerns no booking.
             kind: The event kind.
             role: ``customer`` or ``owner``.
             status: ``sent``, ``failed`` or ``skipped``.
@@ -642,4 +739,28 @@ class Notifier:
             self._record(business_id, booking_id, kind, "customer", "failed", "", type(exc).__name__)
             return "failed"
         self._record(business_id, booking_id, kind, "customer", "sent", provider_id, "")
+        return "sent"
+
+    def owner_notice(self, business_id: str, kind: str, message: Message) -> ReminderOutcome:
+        """Send a business owner an email that concerns no booking, and record the attempt. Never raises.
+
+        Args:
+            business_id: The business.
+            kind: The email's kind, a value of ``email_log.kind``.
+            message: The email.
+
+        Returns:
+            ``sent``; ``skipped`` when email is not configured; or ``failed`` when the provider refused it.
+        """
+        if self._mailer is None:
+            self._record(business_id, None, kind, "owner", "skipped", "", "email not configured")
+            return "skipped"
+        try:
+            provider_id = self._mailer.send(message)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("owner email failed (%s)", type(exc).__name__)
+            reason = str(exc) if isinstance(exc, MailError) else type(exc).__name__
+            self._record(business_id, None, kind, "owner", "failed", "", reason)
+            return "failed"
+        self._record(business_id, None, kind, "owner", "sent", provider_id, "")
         return "sent"
