@@ -263,3 +263,38 @@ body.signup {
 .plan-pick p {
   margin: 0;
 }
+
+.plan-cards {
+  display: grid;
+  gap: 12px;
+}
+
+.plan-card {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #0f2136, #0b1828);
+}
+
+.plan-card h2,
+.plan-card p,
+.chosen p {
+  margin: 0;
+}
+
+.plan-card h2 {
+  font-size: 18px;
+}
+
+.plan-price strong {
+  font-size: 26px;
+}
+
+.chosen {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}

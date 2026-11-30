@@ -9,7 +9,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https://*.supabase.co; base-uri 'none'; form-action 'none'"
     />
-    <title>Start your free trial</title>
+    <title>Create your account</title>
     <link rel="stylesheet" href="/assets/gn.css" />
     <link rel="stylesheet" href="/assets/landing-motion.css" />
     <link rel="stylesheet" href="/assets/signup.css" />
@@ -22,69 +22,56 @@
     </header>
 
     <main class="signup-main">
-      <section id="form-view" aria-labelledby="signup-h">
+      <section id="plan-view" aria-labelledby="plan-h">
         <span class="pill ln-in d1"
-          ><span class="ln-shimmer" aria-hidden="true"></span><span class="dot" aria-hidden="true"></span>14 days free ·
-          no card needed</span
+          ><span class="ln-shimmer" aria-hidden="true"></span><span class="dot" aria-hidden="true"></span>No credit card
+          required. Upgrade anytime.</span
         >
-        <h1 id="signup-h" class="ln-in d2 ln-grad">Start your free trial</h1>
-        <p class="lead ln-in d3">You get Starter free for 14 days. After that you can stay on Free or choose a plan.</p>
+        <h1 id="plan-h" class="ln-in d2 ln-grad" tabindex="-1">Choose how to start</h1>
+        <p class="lead ln-in d3">Paid plans are free for 14 days. If you do nothing after that, you move to Free.</p>
+        <div class="plan-cards ln-in d4">
+          <div class="plan-card">
+            <h2>Free</h2>
+            <p class="plan-price"><strong>£0</strong> for ever</p>
+            <p class="small muted">Your booking page and a reminder the day before.</p>
+            <button class="btn block gn-cta" type="button" data-start="free">Start free</button>
+          </div>
+          <div class="plan-card">
+            <h2>Starter</h2>
+            <p class="plan-price"><strong>£9</strong> a month <span class="small muted">(test price)</span></p>
+            <p class="small muted">Card payments, an earlier reminder, days off and booking rules.</p>
+            <button class="btn block gn-cta" type="button" data-start="starter">Try Starter free</button>
+          </div>
+          <div class="plan-card">
+            <h2>Pro</h2>
+            <p class="plan-price"><strong>£29</strong> a month <span class="small muted">(test price)</span></p>
+            <p class="small muted">Everything in Starter, plus your own page design and website button.</p>
+            <button class="btn block gn-cta" type="button" data-start="pro">Try Pro free</button>
+          </div>
+        </div>
+        <p class="small muted center">Already have an account? <a href="/signin/">Sign in</a></p>
+      </section>
+
+      <section id="form-view" aria-labelledby="signup-h" hidden>
+        <span class="pill ln-in d1"
+          ><span class="ln-shimmer" aria-hidden="true"></span><span class="dot" aria-hidden="true"></span>No credit card
+          required. Upgrade anytime.</span
+        >
+        <h1 id="signup-h" class="ln-in d2 ln-grad" tabindex="-1">Your diary, filling while you work</h1>
+        <p class="lead ln-in d3">
+          Create your free booking page. Customers choose a service and a time, while you get on with your work.
+        </p>
+
+        <div class="chosen panel">
+          <p class="small">
+            <strong class="white" id="chosen-name"></strong><br /><span class="muted" id="chosen-note"></span>
+          </p>
+          <button class="chip-btn" type="button" id="change-plan">Change</button>
+        </div>
 
         <div class="beam-card ln-in d4">
           <div class="ln-beam" aria-hidden="true"></div>
           <form id="signup-form" class="beam-inner" novalidate>
-            <label class="field" for="company"
-              >Business name
-              <input id="company" name="company" type="text" autocomplete="organization" maxlength="120" required />
-              <span class="error" id="company-err" hidden></span>
-            </label>
-
-            <label class="field" for="type"
-              >What does your business do?
-              <select id="type" name="type" required>
-                <option value="">Choose one</option>
-                <option value="barbershop">Barbershop</option>
-                <option value="car_wash">Car wash</option>
-                <option value="clinic">Clinic</option>
-                <option value="consulting">Consulting</option>
-                <option value="education">Education</option>
-                <option value="events">Events and parties</option>
-                <option value="spa">Spa</option>
-                <option value="photographer">Photographer</option>
-                <option value="salon">Salon</option>
-                <option value="fitness">Fitness</option>
-                <option value="other">Other</option>
-              </select>
-              <span class="error" id="type-err" hidden></span>
-            </label>
-
-            <label class="field" for="other" id="other-wrap" hidden
-              >Describe it briefly
-              <input id="other" name="other" type="text" maxlength="60" />
-              <span class="error" id="other-err" hidden></span>
-            </label>
-
-            <label class="field" for="region"
-              >Where is your business?
-              <select id="region" name="region" required>
-                <option value="">Choose one</option>
-                <option value="uk">United Kingdom</option>
-                <option value="ae">United Arab Emirates</option>
-                <option value="sa">Saudi Arabia</option>
-                <option value="qa">Qatar</option>
-              </select>
-              <span class="small muted"
-                >Sets your booking times and prices to local time and currency. It can't be changed later.</span
-              >
-              <span class="error" id="region-err" hidden></span>
-            </label>
-
-            <label class="field" for="owner"
-              >Your name
-              <input id="owner" name="owner" type="text" autocomplete="name" maxlength="100" required />
-              <span class="error" id="owner-err" hidden></span>
-            </label>
-
             <label class="field" for="email"
               >Email (you sign in with this)
               <input id="email" name="email" type="email" autocomplete="username" maxlength="254" required />
@@ -107,7 +94,7 @@
                 </button>
               </span>
               <span class="strength" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="hint">At least 8 characters. Use Show to check it.</span>
+              <span class="hint">At least 8 characters. A few unrelated words make a strong one.</span>
               <span class="error" id="password-err" hidden></span>
             </div>
 
@@ -150,8 +137,7 @@
         </div>
         <h1 id="done-h" class="ln-grad" tabindex="-1">Check your email</h1>
         <p class="lead">
-          We sent a link to <strong id="done-email"></strong>. Open it to confirm your email and set up
-          <span id="done-company"></span>.
+          We sent a link to <strong id="done-email"></strong>. Open it to confirm your email and set up your business.
         </p>
         <div class="panel small muted">
           <strong class="white">Can't find it?</strong><br />
