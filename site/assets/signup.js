@@ -145,7 +145,8 @@ input("restart").addEventListener("click", () => {
 });
 for (const button of document.querySelectorAll("[data-start]")) {
   button.addEventListener("click", () => {
-    pickPlan(button.dataset.start);
+    const plan = readStartPlan(button.dataset.start);
+    if (plan) pickPlan(plan);
     input("signup-h").focus();
   });
 }
