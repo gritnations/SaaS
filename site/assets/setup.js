@@ -1,9 +1,11 @@
-// Set-up screen after a new owner confirms their email: check the business details and create the business.
-// The details typed at sign-up travel with the login, so the form starts filled in. All text reaches the page
-// through textContent.
+// Set-up screen after a new owner confirms their email: ask for the business details and create the business.
+// The plan picked at sign-up travels with the login, so it is not asked again; a login without one, made before the
+// plan was picked first, is asked here. Details saved with an older login still fill the form. All text reaches the
+// page through textContent.
 
 import { regionFromDevice, say, setError } from "./auth.js";
 import { owner, readSession, sessionEmail, toSignIn, useSession } from "./owner.js";
+import { START_PLAN_TEXT, readStartPlan } from "./start-plan.js";
 
 const input = (id) => document.getElementById(id);
 const fields = ["company", "type", "other", "region", "owner"];
@@ -100,6 +102,14 @@ async function start() {
   input("other").value = meta.business_type_other || "";
   input("region").value = ["uk", "ae", "sa", "qa"].includes(meta.region) ? meta.region : regionFromDevice();
   input("owner").value = meta.owner_name || "";
+  const picked = readStartPlan(meta.start_plan);
+  if (picked) {
+    input(`start-${picked}`).checked = true;
+    input("plan-pick").hidden = true;
+    input("picked-name").textContent = START_PLAN_TEXT[picked].name;
+    input("picked-note").textContent = START_PLAN_TEXT[picked].note;
+    input("picked").hidden = false;
+  }
   input("other-wrap").hidden = input("type").value !== "other";
   input("type").addEventListener("change", () => {
     input("other-wrap").hidden = input("type").value !== "other";

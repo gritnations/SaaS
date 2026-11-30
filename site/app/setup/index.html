@@ -27,7 +27,7 @@
           confirmed</span
         >
         <h1 id="setup-h" class="ln-in d2 ln-grad">Set up your business</h1>
-        <p class="lead ln-in d3">Check your details and choose how to start. No card needed.</p>
+        <p class="lead ln-in d3">Tell us about your business. No card needed.</p>
 
         <div class="beam-card ln-in d4">
           <div class="ln-beam" aria-hidden="true"></div>
@@ -84,7 +84,7 @@
               <span class="error" id="owner-err" hidden></span>
             </label>
 
-            <fieldset class="plan-pick">
+            <fieldset class="plan-pick" id="plan-pick">
               <legend>How would you like to start?</legend>
               <label class="check" for="start-starter">
                 <input type="radio" name="start" id="start-starter" value="starter" checked />
@@ -106,6 +106,10 @@
               </label>
               <p class="small muted">After a trial you're on the Free plan unless you upgrade.</p>
             </fieldset>
+
+            <p class="panel small" id="picked" hidden>
+              <strong class="white" id="picked-name"></strong><br /><span class="muted" id="picked-note"></span>
+            </p>
 
             <p class="notice warn" id="form-msg" role="alert" hidden></p>
             <button class="btn block gn-cta" type="submit" id="create">Continue to your dashboard</button>
