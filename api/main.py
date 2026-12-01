@@ -50,6 +50,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 from api import look as look_routes
 from api import manage as manage_routes
 from api import owner as owner_routes
+from api import team as team_routes
 from api.auth import TokenVerifier, verifier_from_environment
 from api.booking import build_router
 from api.metrics import Metrics
@@ -62,6 +63,7 @@ from booking.owner import OwnerService
 from booking.payments import PaymentsBackend, PaymentService
 from booking.reminders import ReminderService, RunResult
 from booking.service import BookingBackend, BookingService
+from booking.team import TeamService
 from booking.trials import TrialNoticeService, TrialRunResult
 from mail import mailer_from_environment, sender_domain
 from payments.base import (
@@ -307,6 +309,7 @@ def create_api(
     billing: BillingBackend | None = None,
     reminders: ReminderBackend | None = None,
     looks: look_routes.LookBackend | None = None,
+    teams: team_routes.TeamBackend | None = None,
     trials: TrialBackend | None = None,
 ) -> FastAPI:
     """Build the API application.
@@ -328,6 +331,7 @@ def create_api(
             when ``REMINDERS_TOKEN`` is set.
         looks: The booking page look service. ``None`` means build it on a real database; without one the look
             routes answer 503.
+        teams: The team service. ``None`` means build it on a real database; without one the team routes answer 503.
 
     Returns:
         The FastAPI application. The database boundary, or ``None``, is stored on
@@ -386,11 +390,15 @@ def create_api(
             trials = TrialNoticeService(probe, notifier, site_url)
         if looks is None:
             looks = LookService(probe)
+        if teams is None:
+            teams = TeamService(probe, notifier, site_url)
     if verifier is None:
         verifier = verifier_from_environment(env)
     api.include_router(build_router(lambda: bookings))
     api.include_router(
-        owner_routes.build_router(lambda: verifier, lambda: owners, lambda: payments, lambda: billing, lambda: looks)
+        owner_routes.build_router(
+            lambda: verifier, lambda: owners, lambda: payments, lambda: billing, lambda: looks, lambda: teams
+        )
     )
     api.include_router(look_routes.build_public_router(lambda: looks))
     api.include_router(manage_routes.build_router(lambda: manage))

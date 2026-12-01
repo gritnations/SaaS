@@ -14,7 +14,7 @@ import re
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -170,6 +170,77 @@ class InvalidChangeError(BookingError):
     """The change is well formed but not allowed, such as a working block that ends before it starts."""
 
 
+class PermissionDeniedError(BookingError):
+    """The account belongs to the business but may not do this."""
+
+
+class StaffPermissions(BaseModel):
+    """What the owner has switched on for one staff member. Every switch starts off.
+
+    Attributes:
+        add_bookings: May add a booking for a customer, and move one.
+        cancel_refund: May cancel a booking. A booking paid online is refunded in full.
+        request_payment: May send a customer a link to pay an added booking online.
+        manage_days_off: May add and remove days off.
+    """
+
+    model_config = STRICT
+
+    add_bookings: bool = False
+    cancel_refund: bool = False
+    request_payment: bool = False
+    manage_days_off: bool = False
+
+
+class Actor(BaseModel):
+    """Who is acting on a business.
+
+    Attributes:
+        user_id: The sign-in account identifier.
+        role: ``owner`` or ``staff``.
+        name: The name shown beside what they did.
+        permissions: The staff member's switches. Every switch is on for an owner.
+    """
+
+    model_config = STRICT
+
+    user_id: str
+    role: Role
+    name: DisplayName
+    permissions: StaffPermissions
+
+
+Need = Literal["owner", "view", "add_bookings", "cancel_refund", "request_payment", "days_off"]
+"""What an operation needs: ``owner`` only, anyone on the team (``view``), or one of the staff switches."""
+
+_PERMISSION_FIELD = {
+    "add_bookings": "add_bookings",
+    "cancel_refund": "cancel_refund",
+    "request_payment": "request_payment",
+    "days_off": "manage_days_off",
+}
+
+OWNER_NAME = "Owner"
+"""The name shown for an owner who gave none at sign-up."""
+
+
+def team_access_allowed(plan: str, trial_plan: str | None, trial_ends_at: datetime | None, now: datetime) -> bool:
+    """Decide whether a business's plan includes staff accounts.
+
+    Args:
+        plan: The business's plan.
+        trial_plan: The paid plan its trial is of, or ``None``.
+        trial_ends_at: When its trial ends, or ``None``.
+        now: The current instant.
+
+    Returns:
+        ``True`` on the Pro plan (also while a renewal is overdue) or during a Pro trial.
+    """
+    if plan == "pro":
+        return True
+    return plan == "free" and trial_plan == "pro" and trial_ends_at is not None and trial_ends_at > now
+
+
 class Membership(BaseModel):
     """A business an account may manage.
 
@@ -185,6 +256,8 @@ class Membership(BaseModel):
         plan_ends_at: When a cancelled paid plan ends, or ``None``.
         time_zone: The business's IANA time zone, which the owner screens show its dates in.
         trial_plan: The paid plan the trial is of, or ``None`` when the business started without a trial.
+        permissions: A staff member's switches, or ``None`` for an owner, who may do everything.
+        team_access: The plan includes staff accounts now. Always ``True`` for an owner.
     """
 
     model_config = STRICT
@@ -200,6 +273,8 @@ class Membership(BaseModel):
     plan_ends_at: AwareDatetime | None = None
     time_zone: TimeZoneName = "Europe/London"
     trial_plan: TrialPlan | None = None
+    permissions: StaffPermissions | None = None
+    team_access: bool = True
 
 
 class NewBusiness(BaseModel):
@@ -250,6 +325,9 @@ class OwnerBooking(BaseModel):
         customer_note: Customer's note, if given.
         created_at: When the booking was made.
         payment_status: ``not_required``, ``awaiting``, ``paid`` or ``refunded``.
+        added_by: The name of the owner or staff member who added the booking, or ``None`` when the customer
+            booked it. ``(removed)`` follows the name of someone no longer on the team.
+        cancelled_by_name: The name of the owner or staff member who cancelled it, or ``None``.
     """
 
     model_config = STRICT
@@ -267,6 +345,8 @@ class OwnerBooking(BaseModel):
     customer_note: Annotated[str, StringConstraints(max_length=1000)] | None
     created_at: AwareDatetime
     payment_status: PaymentStatus = "not_required"
+    added_by: Annotated[str, StringConstraints(max_length=120)] | None = None
+    cancelled_by_name: Annotated[str, StringConstraints(max_length=120)] | None = None
 
 
 class OwnerServiceRecord(BaseModel):
@@ -460,7 +540,12 @@ class SettingsChanges(BaseModel):
 
 _BOOKING_COLUMNS = (
     "b.reference, b.status, s.slug, s.name, b.starts_at, b.ends_at, b.price_minor, b.customer_name, "
-    "b.customer_email, b.customer_phone, b.customer_note, b.created_at, b.payment_status"
+    "b.customer_email, b.customer_phone, b.customer_note, b.created_at, b.payment_status, "
+    "(b.created_by_name || CASE WHEN b.created_by IS NOT NULL AND NOT EXISTS (SELECT 1 FROM business_members m "
+    "WHERE m.user_id = b.created_by AND m.business_id = b.business_id) THEN ' (removed)' ELSE '' END), "
+    "(b.cancelled_by_name || CASE WHEN b.cancelled_by_user IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "
+    "business_members m WHERE m.user_id = b.cancelled_by_user AND m.business_id = b.business_id) "
+    "THEN ' (removed)' ELSE '' END)"
 )
 _SERVICE_COLUMNS = "slug, name, duration_minutes, price_minor, active, sort_order"
 _LISTED = (
@@ -630,29 +715,73 @@ class OwnerService:
         self._refunds = refunds
 
     @staticmethod
-    def _member_business(connection: psycopg.Connection[Any], account: str, slug: str) -> Business:
-        """Load a business the account manages.
+    def _access(
+        connection: psycopg.Connection[Any], account: str, slug: str, need: Need = "owner"
+    ) -> tuple[Business, Actor]:
+        """Load a business the account works for and check that it may do what is needed.
+
+        Everything not marked otherwise needs the owner, so a new operation is closed to staff until it names
+        what staff may do.
 
         Args:
             connection: An open connection.
             account: The verified account identifier.
             slug: The business's public identifier.
+            need: What the operation needs: ``owner``, ``view``, or one of the staff switches.
 
         Returns:
-            The business.
+            The business and who is acting.
 
         Raises:
-            NotFoundError: If the business does not exist or the account does not manage it.
+            NotFoundError: If the business does not exist or the account is not on its team.
+            PermissionDeniedError: If a staff member may not do this, or the plan no longer includes staff.
         """
-        row = connection.execute(
+        row: Any = connection.execute(
             "SELECT b.id::text, b.slug, b.name, b.time_zone, b.currency, b.break_minutes, b.notice_minutes, "
-            "b.window_days FROM businesses b JOIN business_members m ON m.business_id = b.id "
+            "b.window_days, m.role, m.display_name, m.can_add_bookings, m.can_cancel_refund, m.can_request_payment, "
+            "m.can_manage_days_off, b.plan, b.trial_plan, b.trial_ends_at "
+            "FROM businesses b JOIN business_members m ON m.business_id = b.id "
             "WHERE b.slug = %s AND m.user_id = %s",
             (slug, account),
         ).fetchone()
         if row is None:
             raise NotFoundError("Business not found.")
-        return from_row(Business, row)
+        business = from_row(Business, row[:8])
+        role = row[8]
+        if role == "owner":
+            everything = StaffPermissions(
+                add_bookings=True, cancel_refund=True, request_payment=True, manage_days_off=True
+            )
+            return business, Actor(user_id=account, role="owner", name=row[9] or OWNER_NAME, permissions=everything)
+        if not team_access_allowed(row[14], row[15], row[16], datetime.now(UTC)):
+            raise PermissionDeniedError("Team access is paused. Ask the owner of this business.")
+        permissions = StaffPermissions(
+            add_bookings=row[10], cancel_refund=row[11], request_payment=row[12], manage_days_off=row[13]
+        )
+        if need == "owner" or (need != "view" and not getattr(permissions, _PERMISSION_FIELD[need])):
+            raise PermissionDeniedError("You don't have permission to do that. Ask the owner of this business.")
+        return business, Actor(user_id=account, role="staff", name=row[9] or "Staff", permissions=permissions)
+
+    @staticmethod
+    def _member_business(
+        connection: psycopg.Connection[Any], account: str, slug: str, need: Need = "owner"
+    ) -> Business:
+        """Load a business the account works for, as :meth:`_access`, for operations that need no audit.
+
+        Args:
+            connection: An open connection.
+            account: The verified account identifier.
+            slug: The business's public identifier.
+            need: What the operation needs; the owner by default.
+
+        Returns:
+            The business.
+
+        Raises:
+            NotFoundError: If the business does not exist or the account is not on its team.
+            PermissionDeniedError: If a staff member may not do this.
+        """
+        return OwnerService._access(connection, account, slug, need)[0]
 
     def memberships(self, account: str) -> list[Membership]:
         """List the businesses an account manages.
@@ -666,7 +795,8 @@ class OwnerService:
         with self._database.connection() as connection:
             rows = connection.execute(
                 "SELECT b.slug, b.name, m.role, m.display_name, b.plan, b.plan_status, b.trial_ends_at, b.plan_ends_at, "
-                "b.time_zone, b.trial_plan "
+                "b.time_zone, b.trial_plan, m.can_add_bookings, m.can_cancel_refund, m.can_request_payment, "
+                "m.can_manage_days_off "
                 "FROM business_members m JOIN businesses b ON b.id = m.business_id "
                 "WHERE m.user_id = %s ORDER BY b.name",
                 (account,),
@@ -685,6 +815,14 @@ class OwnerService:
                 plan_ends_at=r[7],
                 time_zone=r[8],
                 trial_plan=r[9],
+                permissions=(
+                    StaffPermissions(
+                        add_bookings=r[10], cancel_refund=r[11], request_payment=r[12], manage_days_off=r[13]
+                    )
+                    if r[2] == "staff"
+                    else None
+                ),
+                team_access=r[2] == "owner" or team_access_allowed(r[4], r[9], r[6], now),
             )
             for r in rows
         ]
@@ -802,7 +940,7 @@ class OwnerService:
         """
         count = min(max(days, 1), MAX_DAYS_PER_REQUEST)
         with self._database.connection() as connection:
-            business = self._member_business(connection, account, slug)
+            business = self._member_business(connection, account, slug, "view")
             zone = business.zone
             period_start = datetime.combine(start, time.min, zone)
             period_end = datetime.combine(start + timedelta(days=count), time.min, zone)
@@ -833,7 +971,7 @@ class OwnerService:
         if not REFERENCE_PATTERN.match(wanted):
             raise NotFoundError("Booking not found.")
         with self._database.connection() as connection:
-            business = self._member_business(connection, account, slug)
+            business = self._member_business(connection, account, slug, "view")
             row = connection.execute(
                 f"SELECT {_BOOKING_COLUMNS} FROM bookings b JOIN services s ON s.id = b.service_id "
                 "WHERE b.business_id = %s AND b.reference = %s",
@@ -862,7 +1000,7 @@ class OwnerService:
             NotFoundError: If the account does not manage the business.
         """
         with self._database.connection() as connection:
-            business = self._member_business(connection, account, slug)
+            business = self._member_business(connection, account, slug, "view")
             zone = business.zone
             offered = connection.execute(
                 "SELECT slug, name FROM services WHERE business_id = %s ORDER BY sort_order, name", (business.id,)
@@ -925,7 +1063,7 @@ class OwnerService:
             NotFoundError: If the account does not manage the business.
         """
         with self._database.connection() as connection:
-            business = self._member_business(connection, account, slug)
+            business = self._member_business(connection, account, slug, "view")
             rows = connection.execute(
                 f"SELECT {_SERVICE_COLUMNS} FROM services WHERE business_id = %s ORDER BY sort_order, name",
                 (business.id,),
@@ -1017,7 +1155,7 @@ class OwnerService:
             NotFoundError: If the account does not manage the business.
         """
         with self._database.connection() as connection:
-            business = self._member_business(connection, account, slug)
+            business = self._member_business(connection, account, slug, "view")
             rows = connection.execute(
                 "SELECT weekday, start_time, end_time FROM weekly_hours WHERE business_id = %s "
                 "ORDER BY weekday, start_time",
@@ -1089,7 +1227,7 @@ class OwnerService:
             NotFoundError: If the account does not manage the business.
         """
         with self._database.connection() as connection:
-            business = self._member_business(connection, account, slug)
+            business = self._member_business(connection, account, slug, "view")
             return self._upcoming_time_off(connection, business)
 
     def add_time_off(
@@ -1121,7 +1259,7 @@ class OwnerService:
         if text is not None and len(text) > MAX_TIME_OFF_NOTE:
             raise InvalidChangeError(f"A note can have at most {MAX_TIME_OFF_NOTE} characters.")
         with self._database.connection() as connection:
-            business = self._member_business(connection, account, slug)
+            business = self._member_business(connection, account, slug, "days_off")
             zone = ZoneInfo(business.time_zone)
             if first_day < datetime.now(zone).date():
                 raise InvalidChangeError("Days off cannot start in the past.")
@@ -1163,7 +1301,7 @@ class OwnerService:
         except ValueError:
             raise NotFoundError("Day off not found.") from None
         with self._database.connection() as connection:
-            business = self._member_business(connection, account, slug)
+            business = self._member_business(connection, account, slug, "days_off")
             removed = connection.execute(
                 "DELETE FROM time_off WHERE id = %s AND business_id = %s", (entry_id, business.id)
             ).rowcount
@@ -1388,7 +1526,8 @@ class OwnerService:
             The business and the booking after the change.
 
         Raises:
-            NotFoundError: If the account does not manage the business, or it has no such booking.
+            NotFoundError: If the account is not on the business's team, or it has no such booking.
+            PermissionDeniedError: If a staff member has not been allowed to cancel.
             booking.refunds.RefundUnavailableError: If a paid booking cannot be refunded automatically.
             payments.base.ProviderUnavailableError: If the refund failed. Nothing was changed; a repeat is safe.
         """
@@ -1396,7 +1535,7 @@ class OwnerService:
         if not REFERENCE_PATTERN.match(wanted):
             raise NotFoundError("Booking not found.")
         with self._database.connection() as connection:
-            business = self._member_business(connection, account, slug)
+            business, actor = self._access(connection, account, slug, "cancel_refund")
             locked: Any = connection.execute(
                 "SELECT b.id::text, b.payment_status, b.payment_provider, b.payment_id, z.payment_account_id "
                 "FROM bookings b JOIN businesses z ON z.id = b.business_id "
@@ -1410,10 +1549,11 @@ class OwnerService:
                     # The refund comes first: a failed refund leaves the booking untouched, and a repeat is safe.
                     refund_paid_booking(self._refunds, locked[2], locked[4], locked[3], wanted)
                 changed = connection.execute(
-                    "UPDATE bookings SET status = 'cancelled', cancelled_at = now(), cancelled_by = 'owner', "
+                    "UPDATE bookings SET status = 'cancelled', cancelled_at = now(), cancelled_by = %s, "
+                    "cancelled_by_user = %s, cancelled_by_name = %s, "
                     "payment_status = CASE WHEN %s THEN 'refunded' ELSE payment_status END "
                     "WHERE id = %s RETURNING id::text",
-                    (paid, locked[0]),
+                    (actor.role, actor.user_id, actor.name, paid, locked[0]),
                 ).fetchone()
             row = connection.execute(
                 f"SELECT {_BOOKING_COLUMNS} FROM bookings b JOIN services s ON s.id = b.service_id "

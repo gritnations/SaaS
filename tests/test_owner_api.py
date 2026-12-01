@@ -516,6 +516,8 @@ def test_me_lists_the_accounts_businesses() -> None:
                 "online_payments": False,
                 "plan_ends_at": None,
                 "time_zone": "Asia/Riyadh",
+                "permissions": None,
+                "team_access": True,
             }
         ]
     }

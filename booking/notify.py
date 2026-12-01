@@ -180,7 +180,8 @@ class Context(BaseModel):
         customer_email: Customer email.
         customer_phone: Customer phone, or ``None``.
         customer_note: Customer note, or ``None``.
-        cancelled_by: ``customer``, ``owner`` or ``None``.
+        cancelled_by: ``customer``, ``owner``, ``staff`` or ``None``.
+        cancelled_by_name: The name of the owner or staff member who cancelled it, or ``None``.
         sequence: How many times the booking has been moved, for calendar updates.
         manage_url: The private manage link, or ``None`` when it cannot be included.
         payment_status: ``not_required``, ``awaiting``, ``paid``, ``at_venue`` or ``refunded``.
@@ -212,6 +213,7 @@ class Context(BaseModel):
     price_minor: Annotated[int, Field(ge=0)] = 0
     currency: Currency = "GBP"
     reminder_note: StoredReminderNote | None = None
+    cancelled_by_name: Annotated[str, StringConstraints(max_length=100)] | None = None
 
 
 def manage_url(site_url: str, slug: str, reference: str, token: str) -> str:
@@ -411,6 +413,56 @@ def _text(title: str, intro: str, rows: list[tuple[str, str]], link: tuple[str, 
     return "\n".join(lines + ["", footer]) + "\n"
 
 
+class InviteContext(BaseModel):
+    """What the invitation email to a new staff member needs.
+
+    Attributes:
+        business_name: The business that is inviting them.
+        invitee_name: The name the owner gave.
+        invitee_email: Where the invitation goes.
+        join_url: The link that opens the join page. It carries the secret after ``#``, so it is never sent to a
+            server in a request.
+        expires_at: When the link stops working.
+        time_zone: IANA time zone for showing the expiry.
+    """
+
+    model_config = STRICT
+
+    business_name: BusinessName
+    invitee_name: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    invitee_email: StoredEmail
+    join_url: ReturnUrl
+    expires_at: AwareDatetime
+    time_zone: TimeZoneName
+
+
+def invitation_message(context: InviteContext) -> Message:
+    """Build the email that invites someone to work under a business.
+
+    Args:
+        context: The invitation.
+
+    Returns:
+        The message.
+    """
+    local = context.expires_at.astimezone(ZoneInfo(context.time_zone))
+    expires = f"{local.day} {local:%B %Y}"
+    title = f"{context.business_name} has invited you to join its team"
+    intro = f"Hello {context.invitee_name}, you can help run bookings for {context.business_name}."
+    rows = [("Link works until", expires)]
+    link = ("Accept the invitation", context.join_url)
+    footer = (
+        "You will make a password and confirm this email address. If you were not expecting this, ignore this email: "
+        "nothing happens unless you open the link."
+    )
+    return Message(
+        to=context.invitee_email,
+        subject=subject_line(f"Join {context.business_name} on GritNations"),
+        html=_page(title, intro, rows, link, footer),
+        text=_text(title, intro, rows, link, footer),
+    )
+
+
 def customer_message(context: Context, sender_domain: str = "example.com") -> Message:
     """Build the customer's email for an event.
 
@@ -442,7 +494,7 @@ def customer_message(context: Context, sender_domain: str = "example.com") -> Me
         title, intro = "Your booking has moved", f"Hello {context.customer_name}, your booking now has a new time."
     else:
         subject = f"Booking cancelled: {context.service_name} with {context.business_name}"
-        who = "by the business" if context.cancelled_by == "owner" else "as you asked"
+        who = "by the business" if context.cancelled_by in ("owner", "staff") else "as you asked"
         title, intro = "Booking cancelled", f"Hello {context.customer_name}, your booking has been cancelled {who}."
     footer = (
         "Use the button to move or cancel. Keep this email private: anyone with the link can change the booking."
@@ -504,7 +556,8 @@ def owner_message(context: Context) -> Message | None:
         context: The event.
 
     Returns:
-        The message, or ``None`` when there is no contact email or the business made the change itself.
+        The message, or ``None`` when there is no contact email or the owner made the change themselves. A change
+        by a staff member is always sent, naming them.
     """
     if not context.contact_email or (context.kind == "cancelled" and context.cancelled_by == "owner"):
         return None
@@ -524,6 +577,8 @@ def owner_message(context: Context) -> Message | None:
     refund = refund_row(context, for_business=True)
     if refund:
         rows.append(refund)
+    if context.kind == "cancelled" and context.cancelled_by == "staff":
+        rows.append(("Cancelled by", context.cancelled_by_name or "A staff member"))
     title = f"{verb}: {context.customer_name}"
     intro = f"{verb} for {context.business_name}."
     footer = "Reply to this email to contact the customer."
@@ -560,7 +615,7 @@ def site_url_from_environment(environ: Mapping[str, str], name: str = SITE_URL_E
 _CONTEXT_QUERY = (
     "SELECT b.business_id::text, z.name, z.slug, z.time_zone, z.contact_email, z.meeting_link, b.reference, s.name, "
     "b.starts_at, b.ends_at, b.customer_name, b.customer_email, b.customer_phone, b.customer_note, b.cancelled_by, "
-    "b.move_count, b.payment_status, b.price_minor, z.currency, z.reminder_note "
+    "b.move_count, b.payment_status, b.price_minor, z.currency, z.reminder_note, b.cancelled_by_name "
     "FROM bookings b JOIN businesses z ON z.id = b.business_id JOIN services s ON s.id = b.service_id "
     "WHERE b.id = %s"
 )
@@ -628,6 +683,7 @@ class Notifier:
             price_minor=int(row[17]),
             currency=str(row[18]).strip(),
             reminder_note=row[19],
+            cancelled_by_name=row[20],
         )
         return str(row[0]), context
 
@@ -741,26 +797,28 @@ class Notifier:
         self._record(business_id, booking_id, kind, "customer", "sent", provider_id, "")
         return "sent"
 
-    def owner_notice(self, business_id: str, kind: str, message: Message) -> ReminderOutcome:
-        """Send a business owner an email that concerns no booking, and record the attempt. Never raises.
+    def owner_notice(self, business_id: str, kind: str, message: Message, role: str = "owner") -> ReminderOutcome:
+        """Send an email that concerns no booking, and record the attempt. Never raises.
 
         Args:
             business_id: The business.
             kind: The email's kind, a value of ``email_log.kind``.
             message: The email.
+            role: Who it goes to, a value of ``email_log.recipient_role``: ``owner``, or ``staff`` for someone
+                being invited.
 
         Returns:
             ``sent``; ``skipped`` when email is not configured; or ``failed`` when the provider refused it.
         """
         if self._mailer is None:
-            self._record(business_id, None, kind, "owner", "skipped", "", "email not configured")
+            self._record(business_id, None, kind, role, "skipped", "", "email not configured")
             return "skipped"
         try:
             provider_id = self._mailer.send(message)
         except Exception as exc:  # noqa: BLE001
-            LOGGER.warning("owner email failed (%s)", type(exc).__name__)
+            LOGGER.warning("%s email failed (%s)", role, type(exc).__name__)
             reason = str(exc) if isinstance(exc, MailError) else type(exc).__name__
-            self._record(business_id, None, kind, "owner", "failed", "", reason)
+            self._record(business_id, None, kind, role, "failed", "", reason)
             return "failed"
-        self._record(business_id, None, kind, "owner", "sent", provider_id, "")
+        self._record(business_id, None, kind, role, "sent", provider_id, "")
         return "sent"

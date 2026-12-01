@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 
 from api.booking import Slug
 from booking.look import LOGO_ID_PATTERN, Colour, Corners, Font, Logo, LogoId, Look, LookState, on_accent
-from booking.owner import InvalidChangeError
+from booking.owner import InvalidChangeError, PermissionDeniedError
 from booking.service import NotFoundError
 from postgres import DatabaseUnavailableError
 
@@ -214,10 +214,12 @@ def _answer(call: Callable[[], T]) -> T:
         Its result.
 
     Raises:
-        HTTPException: 404 not found, 422 refused change, 503 database unreachable.
+        HTTPException: 403 not allowed for staff, 404 not found, 422 refused change, 503 database unreachable.
     """
     try:
         return call()
+    except PermissionDeniedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from None
     except InvalidChangeError as exc:

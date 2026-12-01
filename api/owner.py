@@ -29,9 +29,11 @@ from typing import Annotated, Any, Literal, Protocol, TypeVar
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
+from api import team as team_routes
 from api.auth import TokenError, TokenVerifier
 from api.booking import PHONE_PATTERN, Slug
 from api.look import LookBackend, add_owner_routes
+from api.team import TeamBackend
 from booking.availability import session_label, time_to_minutes
 from booking.billing import BillingBackend
 from booking.owner import (
@@ -46,6 +48,7 @@ from booking.owner import (
     NewBusiness,
     OwnerBooking,
     OwnerServiceRecord,
+    PermissionDeniedError,
     ReminderChanges,
     ReminderSettings,
     SearchResult,
@@ -363,6 +366,8 @@ class MembershipOut(BaseModel):
         plan_ends_at: When a cancelled paid plan ends, ISO 8601, or ``None``.
         time_zone: The business's IANA time zone, for showing its dates.
         trial_plan: ``starter`` or ``pro``, the plan the trial is of, or ``None``.
+        permissions: A staff member's switches, or ``None`` for an owner, who may do everything.
+        team_access: The plan includes staff accounts now. Always ``True`` for an owner.
     """
 
     slug: str
@@ -376,6 +381,8 @@ class MembershipOut(BaseModel):
     plan_ends_at: str | None = None
     time_zone: str = "Europe/London"
     trial_plan: str | None = None
+    permissions: team_routes.PermissionsOut | None = None
+    team_access: bool = True
 
 
 class NewBusinessBody(BaseModel):
@@ -480,6 +487,8 @@ class OwnerBookingOut(BaseModel):
         customer_note: Customer's note, or ``None``.
         created_at: When it was booked, ISO 8601.
         payment_status: ``not_required``, ``awaiting``, ``paid`` or ``refunded``.
+        added_by: The owner or staff member who added it, or ``None`` when the customer booked it.
+        cancelled_by_name: The owner or staff member who cancelled it, or ``None``.
     """
 
     reference: str
@@ -498,6 +507,8 @@ class OwnerBookingOut(BaseModel):
     customer_note: str | None
     created_at: str
     payment_status: str = "not_required"
+    added_by: str | None = None
+    cancelled_by_name: str | None = None
 
 
 class BookingsOut(BaseModel):
@@ -1082,6 +1093,8 @@ def _booking_out(business: Business, booking: OwnerBooking) -> OwnerBookingOut:
         customer_note=booking.customer_note,
         created_at=booking.created_at.astimezone(zone).isoformat(),
         payment_status=booking.payment_status,
+        added_by=booking.added_by,
+        cancelled_by_name=booking.cancelled_by_name,
     )
 
 
@@ -1316,6 +1329,8 @@ def _membership_out(found: Membership) -> MembershipOut:
         plan_ends_at=found.plan_ends_at.isoformat() if found.plan_ends_at else None,
         time_zone=found.time_zone,
         trial_plan=found.trial_plan,
+        permissions=team_routes.PermissionsOut(**found.permissions.model_dump()) if found.permissions else None,
+        team_access=found.team_access,
     )
 
 
@@ -1325,6 +1340,7 @@ def build_router(
     payments: Callable[[], PaymentsBackend | None] = lambda: None,
     billing: Callable[[], BillingBackend | None] = lambda: None,
     looks: Callable[[], LookBackend | None] = lambda: None,
+    teams: Callable[[], TeamBackend | None] = lambda: None,
 ) -> APIRouter:
     """Build the owner routes.
 
@@ -1334,6 +1350,7 @@ def build_router(
         payments: Returns the payment service, or ``None`` when online payments are not configured.
         billing: Returns the plan billing service, or ``None`` when paid plans cannot be billed.
         looks: Returns the booking page look service, or ``None`` when the database is not configured.
+        teams: Returns the team service, or ``None`` when the database is not configured.
 
     Returns:
         The router, to be included in the API.
@@ -1387,6 +1404,8 @@ def build_router(
         except TokenError:
             return None
 
+    team_routes.add_owner_routes(router, account, account_email, teams)
+
     def service() -> OwnerBackend:
         """Get the owner service, or answer 503 when there is none.
 
@@ -1411,11 +1430,14 @@ def build_router(
             Its result.
 
         Raises:
-            HTTPException: 404 not found, 409 conflict (including a refund that cannot be made automatically),
+            HTTPException: 403 not allowed for this staff member, 404 not found, 409 conflict (including a refund
+                that cannot be made automatically),
                 422 invalid change, 503 database or payment provider unreachable.
         """
         try:
             return call()
+        except PermissionDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from None
         except NotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from None
         except ConflictError as exc:
