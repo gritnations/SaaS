@@ -161,7 +161,7 @@ export function describePlan(b) {
   if (onTrial) {
     return {
       name,
-      note: `${trialLeft} ${trialLeft === 1 ? "day" : "days"} left. No card needed until you choose.`,
+      note: `${trialLeft} ${trialLeft === 1 ? "day" : "days"} left. No card needed during your trial.`,
       fraction: Math.min(1, trialLeft / TRIAL_DAYS),
       trialLeft,
     };
@@ -233,7 +233,7 @@ function drawFrame(current, b) {
       el("strong", {}, plan.name),
       el("span", { class: "bar", "aria-hidden": "true" }, bar),
       el("span", { class: "small muted" }, plan.note),
-      el("a", { class: "small", href: "/app/plan/" }, b.plan === "free" ? "Choose a plan →" : "Manage your plan →"),
+      el("a", { class: "small", href: "/app/plan/" }, b.plan === "free" ? "Change plan →" : "Manage your plan →"),
     ),
     signOutButton,
   );

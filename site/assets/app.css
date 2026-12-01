@@ -350,8 +350,10 @@ body.app {
   }
 }
 
+/* The column stays as wide as its track: without this, a long booking link stretches it past the page. */
 .col {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
 }
 
@@ -512,6 +514,7 @@ body.app {
 
 .share {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
