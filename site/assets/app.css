@@ -249,6 +249,15 @@ body.app {
   margin: 0 0 16px;
 }
 
+/* "These are right" under the services and opening hours. */
+.step-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
 .segments {
   display: grid;
   grid-auto-flow: column;
@@ -326,7 +335,6 @@ body.app {
 
 .step.is-done strong {
   color: var(--muted);
-  text-decoration: line-through;
 }
 
 .step.is-done .st-tick {

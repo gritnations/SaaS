@@ -3,7 +3,7 @@
 
 import { el, fill } from "./gn.js";
 import { notice, owner, startOwnerPage } from "./owner.js";
-import { writeFlag } from "./setup-model.js";
+import { wireConfirm } from "./setup-save.js";
 
 const input = (id) => document.getElementById(id);
 /** Display order Monday first; the API numbers days 0 = Sunday to 6 = Saturday. */
@@ -17,6 +17,8 @@ const DAYS = [
   [0, "Sunday"],
 ];
 let slug = "";
+/** The "These are right" control. */
+let confirmStep;
 /** Blocks per weekday: { 0: [{start, end}], ... }. */
 const week = {};
 
@@ -123,6 +125,7 @@ async function save() {
       : "The hours couldn't be saved. Check each time and try again.",
     result.status === 200,
   );
+  if (result.status === 200) confirmStep.saved();
 }
 
 /** The business's own time zone, used for "today" and nothing else: days off are plain calendar dates. */
@@ -310,7 +313,7 @@ async function start() {
   }
   for (const b of result.data.blocks) week[b.weekday].push({ start: b.start.slice(0, 5), end: b.end.slice(0, 5) });
   draw();
-  writeFlag("seen_hours", slug);
+  confirmStep = wireConfirm(slug, "hours_checked", input("hours"));
   input("save-hours").addEventListener("click", save);
 }
 

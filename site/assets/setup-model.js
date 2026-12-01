@@ -1,6 +1,6 @@
 // The rules behind the Today screen's set-up box. A new business starts with a default service and default opening
 // hours, so having them says nothing about what the owner has done. A step counts as done when the owner has changed
-// the defaults, or has opened that screen in this browser.
+// the defaults, or has confirmed them. Confirmations are saved with the business, so they match on every device.
 
 /** The one service sign-up creates. Kept in step with the backend by a test. */
 export const DEFAULT_SERVICE = { slug: "intro", name: "Introductory call", duration_minutes: 30, price_minor: 0 };
@@ -41,58 +41,21 @@ export function hoursChanged(blocks) {
 /**
  * Whether the services step is done. There must be a service customers can book.
  * @param {object[]|null} services The owner's services, or null if they could not be loaded.
- * @param {boolean} seen Whether the owner has opened the Services screen.
+ * @param {boolean} confirmed Whether the owner has confirmed or saved the services.
  * @returns {boolean} Whether to tick the step.
  */
-export function servicesDone(services, seen) {
+export function servicesDone(services, confirmed) {
   if (!Array.isArray(services) || !services.some((s) => s.active)) return false;
-  return seen || servicesChanged(services);
+  return confirmed || servicesChanged(services);
 }
 
 /**
  * Whether the opening hours step is done. At least one day must be open.
  * @param {{blocks: object[]}|null} hours The owner's hours, or null if they could not be loaded.
- * @param {boolean} seen Whether the owner has opened the Opening hours screen.
+ * @param {boolean} confirmed Whether the owner has confirmed or saved the opening hours.
  * @returns {boolean} Whether to tick the step.
  */
-export function hoursDone(hours, seen) {
+export function hoursDone(hours, confirmed) {
   if (!hours || !Array.isArray(hours.blocks) || !hours.blocks.length) return false;
-  return seen || hoursChanged(hours.blocks);
-}
-
-/**
- * The browser-storage key of a set-up flag.
- * @param {"seen_services"|"seen_hours"|"setup_hidden"} name Which flag.
- * @param {string} slug The business slug.
- * @returns {string} The key.
- */
-const flagKey = (name, slug) => `gn_${name}_${slug}`;
-
-/**
- * Read a set-up flag.
- * @param {"seen_services"|"seen_hours"|"setup_hidden"} name Which flag.
- * @param {string} slug The business slug.
- * @returns {boolean} Whether it is set. False when storage is unavailable.
- */
-export function readFlag(name, slug) {
-  try {
-    return localStorage.getItem(flagKey(name, slug)) === "1";
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Set or clear a set-up flag.
- * @param {"seen_services"|"seen_hours"|"setup_hidden"} name Which flag.
- * @param {string} slug The business slug.
- * @param {boolean} [on] False to clear it.
- */
-export function writeFlag(name, slug, on = true) {
-  try {
-    if (on) localStorage.setItem(flagKey(name, slug), "1");
-    else localStorage.removeItem(flagKey(name, slug));
-  } catch {
-    // Storage unavailable: the flag lasts no longer than the page.
-  }
+  return confirmed || hoursChanged(hours.blocks);
 }

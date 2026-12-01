@@ -29,6 +29,8 @@ from booking.owner import (
     ServiceChanges,
     Settings,
     SettingsChanges,
+    SetupChanges,
+    SetupState,
     TimeOff,
 )
 from booking.service import Business, NotFoundError
@@ -76,6 +78,8 @@ SETTINGS = Settings(
 
 
 REMINDERS = ReminderSettings(early_allowed=True, day_enabled=True, early_enabled=True, early_hours=72, note=None)
+
+SETUP = SetupState(services_checked=True, hours_checked=False, link_shared=False, hidden=False)
 
 
 class FakeVerifier:
@@ -211,6 +215,33 @@ class FakeOwners:
         """
         self._record("search_bookings", account, slug, query)
         return BUSINESS, SearchResult(understood=("Name starts with: Sam",), bookings=(BOOKING,), more=False)
+
+    def setup_state(self, account: str, slug: str) -> SetupState:
+        """Return the set-up steps.
+
+        Args:
+            account: The account.
+            slug: Business slug.
+
+        Returns:
+            The state.
+        """
+        self._record("setup_state", account, slug)
+        return SETUP
+
+    def update_setup_state(self, account: str, slug: str, changes: SetupChanges) -> SetupState:
+        """Return the set-up steps.
+
+        Args:
+            account: The account.
+            slug: Business slug.
+            changes: The changes.
+
+        Returns:
+            The state.
+        """
+        self._record("update_setup_state", account, slug, changes)
+        return SETUP
 
     def reminder_settings(self, account: str, slug: str) -> ReminderSettings:
         """Return the reminder settings.
@@ -436,6 +467,8 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
     ("post", "/owner/businesses/example/time-off", {"first_day": "2026-11-16"}),
     ("post", f"/owner/businesses/example/time-off/{ENTRY_ID}/remove", None),
     ("get", "/owner/businesses/example/settings", None),
+    ("get", "/owner/businesses/example/setup", None),
+    ("patch", "/owner/businesses/example/setup", {"hidden": True}),
     ("get", "/owner/businesses/example/reminders", None),
     ("patch", "/owner/businesses/example/reminders", {"day_enabled": False}),
     ("patch", "/owner/businesses/example/settings", {"window_days": 14}),
@@ -827,3 +860,55 @@ def test_sign_up_records_the_address_from_the_token_not_the_body() -> None:
     refused = {**SIGN_UP, "account_email": "other@example.com"}
     assert signed_in(owners).post("/owner/businesses", headers=GOOD, json=refused).status_code == 422
     assert len(owners.calls) == 1
+
+
+SETUP_PATH = "/owner/businesses/example/setup"
+
+
+def test_set_up_steps_are_read() -> None:
+    """The confirmed steps and the box's hidden switch come back."""
+    response = signed_in().get(SETUP_PATH, headers=GOOD)
+    assert response.status_code == 200
+    assert response.json() == {
+        "services_checked": True,
+        "hours_checked": False,
+        "link_shared": False,
+        "hidden": False,
+    }
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"services_checked": True},
+        {"hours_checked": True, "link_shared": True},
+        {"hidden": True},
+        {"hidden": False},
+    ],
+)
+def test_only_the_set_up_fields_sent_are_changed(body: dict[str, Any]) -> None:
+    """The service receives exactly what was sent."""
+    owners = FakeOwners()
+    assert signed_in(owners).patch(SETUP_PATH, headers=GOOD, json=body).status_code == 200
+    changes = owners.calls[0][1][2]
+    assert {name: getattr(changes, name) for name in changes.model_fields_set} == body
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"services_checked": False},
+        {"hours_checked": None},
+        {"link_shared": "true"},
+        {"link_shared": 1},
+        {"hidden": None},
+        {"hidden": "yes"},
+        {"services_checked_at": "2026-12-01T00:00:00Z"},
+        {"plan": "pro"},
+    ],
+)
+def test_unusable_set_up_changes_are_rejected(body: dict[str, Any]) -> None:
+    """Taking a step back, wrong types and extra fields never reach the service."""
+    owners = FakeOwners()
+    assert signed_in(owners).patch(SETUP_PATH, headers=GOOD, json=body).status_code == 422
+    assert owners.calls == []

@@ -22,7 +22,16 @@ from typing import Any
 import pytest
 from psycopg import Connection
 
-from booking.owner import ConflictError, HoursBlock, OwnerService, OwnerServiceRecord, ServiceChanges, SettingsChanges
+from booking.owner import (
+    ConflictError,
+    HoursBlock,
+    OwnerService,
+    OwnerServiceRecord,
+    ServiceChanges,
+    SettingsChanges,
+    SetupChanges,
+    SetupState,
+)
 from booking.service import BookingRequest, BookingService, NotFoundError
 from postgres import Database, DatabaseSettings
 
@@ -293,3 +302,44 @@ def test_duplicate_service_identifiers_are_a_conflict(pair: Pair) -> None:
                 slug="hour", name="Again", duration_minutes=30, price_minor=0, active=True, sort_order=0
             ),
         )
+
+
+def test_set_up_steps_are_kept_for_one_business_and_a_repeat_changes_nothing(pair: Pair) -> None:
+    """A confirmed step keeps its first time, the box can be hidden and shown, and the other business is untouched."""
+    nothing = SetupState(services_checked=False, hours_checked=False, link_shared=False, hidden=False)
+    assert pair.owners.setup_state(pair.owner_a, pair.a) == nothing
+
+    first = pair.owners.update_setup_state(pair.owner_a, pair.a, SetupChanges(services_checked=True, hidden=True))
+    assert first == nothing.model_copy(update={"services_checked": True, "hidden": True})
+    with pair_database() as connection:
+        query = "SELECT services_checked_at, hours_checked_at, link_shared_at FROM businesses WHERE slug = %s"
+        before = connection.execute(query, (pair.a,)).fetchone()
+
+    pair.owners.update_setup_state(pair.owner_a, pair.a, SetupChanges(services_checked=True))
+    last = pair.owners.update_setup_state(
+        pair.owner_a, pair.a, SetupChanges(hours_checked=True, link_shared=True, hidden=False)
+    )
+    assert last == SetupState(services_checked=True, hours_checked=True, link_shared=True, hidden=False)
+    with pair_database() as connection:
+        after = connection.execute(query, (pair.a,)).fetchone()
+    assert before is not None and after is not None
+    assert after[0] == before[0]
+    assert pair.owners.setup_state(pair.owner_b, pair.b) == nothing
+
+
+def test_set_up_steps_of_another_business_cannot_be_read_or_changed(pair: Pair) -> None:
+    """An owner reaches only their own business's steps."""
+    with pytest.raises(NotFoundError):
+        pair.owners.setup_state(pair.owner_a, pair.b)
+    with pytest.raises(NotFoundError):
+        pair.owners.update_setup_state(pair.owner_a, pair.b, SetupChanges(hidden=True))
+    assert pair.owners.setup_state(pair.owner_b, pair.b).hidden is False
+
+
+@pytest.mark.parametrize(
+    "changes", [{"services_checked": False}, {"hours_checked": None}, {"hidden": None}, {"link_shared": 1}]
+)
+def test_the_set_up_record_refuses_unusable_changes(changes: dict[str, Any]) -> None:
+    """A step cannot be taken back, cleared or given as another type."""
+    with pytest.raises(ValueError):
+        SetupChanges(**changes)
