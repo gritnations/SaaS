@@ -37,7 +37,7 @@ EXPECTED = {
     "bookings": {"SELECT", "INSERT", "UPDATE"},
     "businesses": {"SELECT", "INSERT", "UPDATE"},
     "services": {"SELECT", "INSERT", "UPDATE"},
-    "business_members": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "business_members": {"SELECT", "INSERT", "DELETE"},
     "team_invitations": {"SELECT", "INSERT", "UPDATE"},
     "email_log": {"INSERT"},
     "payment_events": {"INSERT"},
@@ -131,6 +131,9 @@ def test_the_role_has_no_powers_beyond_its_tables(owner_connection: psycopg.Conn
         "UPDATE public.email_log SET status = status WHERE false",
         "SELECT count(*) FROM public.email_log",
         "DELETE FROM public.team_invitations WHERE false",
+        "UPDATE public.business_members SET role = role WHERE false",
+        "UPDATE public.business_members SET user_id = user_id WHERE false",
+        "UPDATE public.business_members SET business_id = business_id WHERE false",
         "ALTER TABLE public.bookings ADD COLUMN probe text",
         "CREATE TABLE public.probe (id int)",
         "CREATE ROLE probe_role",
@@ -144,6 +147,24 @@ def test_the_role_is_refused_what_the_api_never_does(
     as_limited(owner_connection)
     with pytest.raises((errors.InsufficientPrivilege, errors.ActiveSqlTransaction)):
         owner_connection.execute(statement)
+
+
+def test_the_role_may_change_only_the_four_staff_switches(
+    owner_connection: psycopg.Connection[tuple[object, ...]],
+) -> None:
+    """Updating a member is limited to the switches; the member's role, account and business cannot change."""
+    allowed = {
+        row[0]
+        for row in owner_connection.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' "
+            "AND table_name = 'business_members' AND has_column_privilege(%s, 'public.business_members', "
+            "column_name, 'UPDATE')",
+            (ROLE,),
+        ).fetchall()
+    }
+    assert allowed == {"can_add_bookings", "can_cancel_refund", "can_request_payment", "can_manage_days_off"}
+    as_limited(owner_connection)
+    owner_connection.execute("UPDATE public.business_members SET can_add_bookings = can_add_bookings WHERE false")
 
 
 def test_the_role_reads_every_row_despite_row_level_security(
