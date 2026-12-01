@@ -8,7 +8,7 @@ import { saveSetup } from "./setup-save.js";
 
 const input = (id) => document.getElementById(id);
 let tab = "upcoming";
-const data = { slug: "", name: "", currency: "GBP", zone: "Europe/London", bookings: [] };
+const data = { slug: "", name: "", currency: "GBP", zone: "Europe/London", bookings: [], staff: false };
 
 /**
  * Format an amount, showing a zero total as a zero amount rather than "Free".
@@ -258,25 +258,34 @@ async function start() {
   if (!page) return;
   data.slug = page.slug;
   data.name = page.business.name;
+  data.staff = page.role === "staff";
   const pub = await publicBusiness(data.slug);
   if (pub) {
     data.currency = pub.currency || data.currency;
     data.zone = pub.time_zone || data.zone;
   }
   showHeader();
-  wireShare();
-  wireSetup();
+  if (data.staff) {
+    // Staff see the bookings only: no set-up box, share links or money totals.
+    input("setup").remove();
+    input("setup-show").remove();
+    document.querySelector(".col").remove();
+    document.querySelector(".grid").classList.add("staff");
+  } else {
+    wireShare();
+    wireSetup();
+  }
 
   const now = today(data.zone);
   const weekday = (new Date(`${now}T12:00:00Z`).getUTCDay() + 6) % 7;
   const monday = addDays(now, -weekday);
-  const setupLoaded = loadSetup();
+  const setupLoaded = data.staff ? Promise.resolve() : loadSetup();
   const bookings = await owner(`/businesses/${data.slug}/bookings?start=${monday}&days=14`);
   if (bookings.status === 200 && bookings.data && Array.isArray(bookings.data.bookings)) {
     data.zone = bookings.data.time_zone || data.zone;
     data.bookings = bookings.data.bookings;
     showBookings();
-    showWeek(monday);
+    if (!data.staff) showWeek(monday);
   } else {
     fill(input("bk-list"), el("p", { class: "pad muted" }, "Bookings couldn't load. Refresh the page to try again."));
   }

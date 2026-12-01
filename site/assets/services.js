@@ -8,6 +8,8 @@ const input = (id) => document.getElementById(id);
 let slug = "";
 /** The "These are right" control. */
 let confirmStep;
+/** Staff may look at services but not change them. */
+let readOnly = false;
 
 /**
  * Make a service's public identifier from its name.
@@ -88,6 +90,10 @@ function card(s) {
     el("div", { class: "row" }, save, message),
   );
   active.addEventListener("change", () => box.classList.toggle("off", !active.checked));
+  if (readOnly) {
+    for (const control of box.querySelectorAll("input, button")) control.disabled = true;
+    save.hidden = true;
+  }
   return box;
 }
 
@@ -147,8 +153,16 @@ async function start() {
   const page = await startOwnerPage("services");
   if (!page) return;
   slug = page.slug;
-  input("add-form").addEventListener("submit", add);
-  confirmStep = wireConfirm(slug, "services_checked", input("svc-list"));
+  readOnly = page.role === "staff";
+  if (readOnly) {
+    input("add-form").closest("section").remove();
+    input("confirm").remove();
+    document.querySelector("#svc-h + p").textContent = "You can see the services. The owner changes them.";
+    confirmStep = { saved: async () => undefined };
+  } else {
+    input("add-form").addEventListener("submit", add);
+    confirmStep = wireConfirm(slug, "services_checked", input("svc-list"));
+  }
   await load();
 }
 
