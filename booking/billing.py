@@ -173,7 +173,7 @@ class BillingService:
             "SELECT b.id::text, b.slug, b.name, b.currency, b.contact_email, b.plan, b.plan_status, "
             "b.billing_customer_id, b.billing_subscription_id, m.role, m.display_name "
             "FROM businesses b JOIN business_members m ON m.business_id = b.id "
-            "WHERE b.slug = %s AND m.user_id = %s FOR UPDATE OF b",
+            "WHERE b.slug = %s AND m.user_id = %s AND m.role = 'owner' FOR UPDATE OF b",
             (slug, account),
         ).fetchone()
         if row is None:

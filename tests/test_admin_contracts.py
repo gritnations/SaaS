@@ -117,7 +117,7 @@ def test_the_plan_status_list_equals_the_database_check() -> None:
 
 def test_the_role_list_equals_the_database_check() -> None:
     """A role added to the database without the code (or the reverse) fails here, in CI."""
-    assert set(get_args(Role)) == latest_check(r"\brole\s+text NOT NULL CHECK \(role IN \(([^)]*)\)\)")
+    assert set(get_args(Role)) == latest_check(r"CHECK \(role IN \(([^)]*)\)\)")
 
 
 def test_valid_administration_records_are_accepted() -> None:

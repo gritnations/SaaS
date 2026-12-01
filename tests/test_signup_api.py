@@ -62,6 +62,8 @@ def test_a_valid_sign_up_creates_the_business() -> None:
         "plan_ends_at": None,
         "time_zone": "Europe/London",
         "trial_plan": None,
+        "permissions": None,
+        "team_access": True,
     }
     new = owners.calls[0][1][1]
     assert (new.name, new.business_type, new.business_type_other, new.plan, new.region) == (

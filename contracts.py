@@ -210,7 +210,7 @@ ServiceName = Annotated[str, StringConstraints(min_length=1, max_length=120)]
 PlanStatus = Literal["active", "past_due"]
 """Whether a business's plan is paid up. Must equal the database's check list on ``businesses.plan_status``."""
 
-Role = Literal["owner"]
+Role = Literal["owner", "staff"]
 """An account's role in a business. Must equal the database's check list on ``business_members.role``."""
 
 CutoffMinutes = Annotated[int, Field(ge=0, le=43_200)]
@@ -241,7 +241,7 @@ MeetingLink = Annotated[str, StringConstraints(pattern=r"^https://\S{4,}$", max_
 EventKind = Literal["confirmed", "cancelled", "moved"]
 """A booking event that sends emails. Must equal the database's check list on ``email_log.kind``."""
 
-CancelledBy = Literal["customer", "owner"]
+CancelledBy = Literal["customer", "owner", "staff"]
 """Who cancelled a booking. Must equal the database's check list on ``bookings.cancelled_by``."""
 
 EMAIL_PATTERN = r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]+$"

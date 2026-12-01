@@ -13,9 +13,11 @@ import pytest
 
 from booking.notify import (
     Context,
+    InviteContext,
     NotifyConfigError,
     calendar_file,
     customer_message,
+    invitation_message,
     manage_url,
     owner_message,
     site_url_from_environment,
@@ -192,3 +194,37 @@ def test_no_refund_is_mentioned_unless_a_card_payment_was_refunded(change: dict[
     for message in (customer_message(context), owner):
         assert message is not None
         assert "refunded" not in message.text.lower()
+
+
+def test_a_staff_cancel_emails_the_owner_naming_the_person_and_tells_the_customer_the_business_cancelled() -> None:
+    """The owner is told of a cancel by staff, with the name; the customer is told it was by the business."""
+    context = replace(BASE, kind="cancelled", cancelled_by="staff", cancelled_by_name="Sam <b>Staff</b>")
+    owner = owner_message(context)
+    assert owner is not None
+    assert "Cancelled by: Sam <b>Staff</b>" in owner.text
+    assert "Sam <b>Staff</b>" not in owner.html and "Sam &lt;b&gt;Staff&lt;/b&gt;" in owner.html
+    assert "by the business" in customer_message(context).text
+    assert owner_message(replace(BASE, kind="cancelled", cancelled_by="staff")) is not None
+    assert "Cancelled by" not in owner_message(replace(BASE, kind="cancelled", cancelled_by="customer")).text  # type: ignore[union-attr]
+
+
+INVITE = InviteContext(
+    business_name="Example <b>Advisory</b>",
+    invitee_name="Sam <script>x</script>",
+    invitee_email="sam@example.com",
+    join_url="https://owners.example.com/join/#" + "s" * 43,
+    expires_at=datetime(2026, 12, 8, 12, 0, tzinfo=UTC),
+    time_zone="Europe/London",
+)
+
+
+def test_the_invitation_goes_to_the_invited_address_with_the_link_and_escapes_names() -> None:
+    """The link carries the secret after ``#``; every name is escaped in the HTML."""
+    message = invitation_message(INVITE)
+    assert message.to == "sam@example.com"
+    assert message.text.count("https://owners.example.com/join/#" + "s" * 43) == 1
+    assert "8 December 2026" in message.text
+    assert "<script>" not in message.html and "<b>Advisory" not in message.html
+    assert "Sam &lt;script&gt;" in message.html
+    assert message.reply_to is None
+    assert "ignore this email" in message.text

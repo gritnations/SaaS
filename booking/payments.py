@@ -250,7 +250,7 @@ class PaymentService:
             "SELECT b.id::text, b.name, b.currency, b.contact_email, b.payment_account_id, b.payments_enabled, "
             "b.plan, b.trial_ends_at, b.pay_online, b.pay_at_venue "
             "FROM businesses b JOIN business_members m ON m.business_id = b.id "
-            "WHERE b.slug = %s AND m.user_id = %s" + (" FOR UPDATE OF b" if lock else ""),
+            "WHERE b.slug = %s AND m.user_id = %s AND m.role = 'owner'" + (" FOR UPDATE OF b" if lock else ""),
             (slug, account),
         ).fetchone()
         if row is None:
