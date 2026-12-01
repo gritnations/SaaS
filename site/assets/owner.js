@@ -254,6 +254,15 @@ function drawFrame(current, b) {
   );
 }
 
+/** Say that the page couldn't load, take away the loading text and offer to try again. */
+function showLoadFailure() {
+  notice("app-msg", "This page couldn't load. Check your connection and try again.");
+  const retry = el("button", { type: "button", class: "btn ghost small retry" }, "Try again");
+  retry.addEventListener("click", () => location.reload());
+  document.getElementById("app-msg").append(retry);
+  for (const waiting of document.querySelectorAll(".loading")) waiting.remove();
+}
+
 /**
  * Start an owner page: check the session, load the business and draw the frame.
  * Without a session it goes to sign-in; without a business it goes to the set-up screen.
@@ -268,7 +277,7 @@ export async function startOwnerPage(current) {
   }
   const me = await owner("/me");
   if (me.status !== 200 || !me.data || !Array.isArray(me.data.businesses)) {
-    if (me.status !== 401) notice("app-msg", "This page couldn't load. Check your connection and refresh the page.");
+    if (me.status !== 401) showLoadFailure();
     return null;
   }
   if (!me.data.businesses.length) {

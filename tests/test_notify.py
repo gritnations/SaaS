@@ -65,7 +65,7 @@ def test_manage_link_carries_the_code_after_the_hash() -> None:
 
 def test_times_are_shown_in_the_business_time_zone() -> None:
     """08:30 UTC in July is 09:30 in London."""
-    assert when_text(BASE) == "Tue 7 Jul 2026, 09:30 to 10:00 (UK time)"
+    assert when_text(BASE) == "Tue 7 Jul 2026, 9:30 – 10:00 AM (UK time)"
 
 
 def test_customer_confirmation_has_details_link_and_calendar_file() -> None:

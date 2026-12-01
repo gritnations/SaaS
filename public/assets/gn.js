@@ -76,6 +76,27 @@ export function money(minor, currency) {
 }
 
 /**
+ * Write a time on the 12-hour clock.
+ * @param {string} time A time as "HH:MM" on the 24-hour clock, as the API sends it.
+ * @returns {string} For example "9:00 AM".
+ */
+export function clock(time) {
+  const [hour, minute] = time.split(":").map(Number);
+  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
+}
+
+/**
+ * Read the time of day of a moment in a time zone.
+ * @param {Date} at The moment.
+ * @param {string} timeZone An IANA time zone.
+ * @returns {string} For example "9:00 AM".
+ */
+export function clockAt(at, timeZone) {
+  const parts = { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+  return clock(new Intl.DateTimeFormat("en-GB", parts).format(at));
+}
+
+/**
  * Split a local date into parts for display.
  * @param {string} iso A date as "YYYY-MM-DD".
  * @returns {{dow: string, day: string, month: string, long: string}} Weekday, day, month and a long form.

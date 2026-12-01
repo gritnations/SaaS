@@ -49,7 +49,7 @@ def test_each_email_names_the_plan_the_date_and_how_to_keep_it(kind: TrialNotice
     """The date is the business's local one: 22:30 UTC on 14 December is 02:30 on the 15th in Dubai."""
     message = trial_message(context(kind))
     assert (message.to, message.subject, message.reply_to) == ("owner@example.com", subject, None)
-    assert "15 December 2026 at 02:30" in message.text
+    assert "15 December 2026 at 2:30 AM" in message.text
     assert "Choose Pro on your Plan page, £29 a month" in message.text
     assert "https://owners.example.com/app/plan/" in message.text
     assert "Free plan" in message.text

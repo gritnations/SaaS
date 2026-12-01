@@ -1,6 +1,18 @@
 // The customer booking page: pick a service, a day and a time, give your details, book.
 
-import { addDays, api, contactBlock, dateParts, downloadCalendar, el, fill, money, showBusiness, today } from "./gn.js";
+import {
+  addDays,
+  api,
+  clock,
+  contactBlock,
+  dateParts,
+  downloadCalendar,
+  el,
+  fill,
+  money,
+  showBusiness,
+  today,
+} from "./gn.js";
 import { applyLook } from "./look.js";
 
 const CHUNK_DAYS = 14;
@@ -64,7 +76,7 @@ function whenText() {
   const day = selectedDay();
   if (!day || !state.time) return "Pick a day and time";
   const slot = day.slots.find((s) => s.time === state.time);
-  return `${dateParts(day.date).long}, ${slot ? slot.label : state.time}`;
+  return `${dateParts(day.date).long}, ${slot ? slot.label : clock(state.time)}`;
 }
 
 /** @returns {string[]} How a paid service can be paid at this business. */
@@ -263,7 +275,7 @@ function timeSection() {
             render();
           },
         },
-        s.time,
+        clock(s.time),
       ),
     ),
   );

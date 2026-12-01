@@ -1,7 +1,7 @@
 // Owner Bookings screen: bookings by day in two-week pages, searching all bookings, details and cancelling.
 // All text reaches the page through textContent.
 
-import { addDays, dateParts, el, fill, money, today } from "./gn.js";
+import { addDays, clock, clockAt, dateParts, el, fill, money, today } from "./gn.js";
 import { bookingChip, notice, owner, publicBusiness, startOwnerPage } from "./owner.js";
 
 const RANGE_DAYS = 14;
@@ -19,14 +19,9 @@ const search = { query: "", bookings: [], understood: [], more: false, open: "",
  * @returns {string} For example "Mon 26 Oct, 14:15".
  */
 function when(iso) {
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone: data.zone,
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(iso));
+  const at = new Date(iso);
+  const date = { timeZone: data.zone, weekday: "short", day: "numeric", month: "short" };
+  return `${new Intl.DateTimeFormat("en-GB", date).format(at)}, ${clockAt(at, data.zone)}`;
 }
 
 /**
@@ -119,7 +114,7 @@ function row(b, view, redraw) {
   const button = el(
     "button",
     { type: "button", class: "bk-row as-button", "aria-expanded": String(open), "data-ref": b.reference },
-    el("span", { class: "bk-time" }, b.time),
+    el("span", { class: "bk-time" }, clock(b.time)),
     el("span", { class: "who" }, el("strong", {}, b.customer_name), el("span", {}, b.service_name)),
     el("span", { class: "meta" }, bookingChip(b, data.currency), el("span", { class: "ref" }, b.reference)),
   );

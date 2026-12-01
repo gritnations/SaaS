@@ -112,6 +112,19 @@ def _twelve_hour(minutes: int) -> tuple[str, str]:
     return f"{hour12}:{minutes % 60:02d}", "AM" if hour24 < 12 else "PM"
 
 
+def clock_label(minutes: int) -> str:
+    """Describe a time of day as people read it.
+
+    Args:
+        minutes: Minutes since midnight. Values past midnight wrap.
+
+    Returns:
+        Text such as ``9:00 AM``.
+    """
+    text, suffix = _twelve_hour(minutes)
+    return f"{text} {suffix}"
+
+
 def session_label(start: int, duration: int) -> str:
     """Describe a session as people read it.
 

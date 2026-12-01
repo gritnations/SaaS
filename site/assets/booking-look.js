@@ -3,7 +3,7 @@
 // All text reaches the page through textContent. A look is only ever sent to the API as the fixed fields it accepts.
 
 import { API_URL } from "./config.js";
-import { addDays, dateParts, el, fill, today } from "./gn.js";
+import { addDays, clock, dateParts, el, fill, today } from "./gn.js";
 import { setUpButtonTab } from "./button-code.js";
 import { contrast, lookProperties } from "./look.js";
 import {
@@ -134,7 +134,7 @@ function previewSummary(action) {
         "span",
         { class: "grow" },
         el("strong", {}, "Cut and beard trim"),
-        el("span", { class: "label" }, `${dateParts(addDays(today("Europe/London"), 2)).long}, 10:00`),
+        el("span", { class: "label" }, `${dateParts(addDays(today("Europe/London"), 2)).long}, 10:00 AM`),
       ),
       el("span", { class: "total" }, "£12"),
     ),
@@ -175,7 +175,7 @@ function previewPick(wide) {
       el(
         "button",
         { type: "button", class: "time", disabled: t === "10:30", "aria-pressed": t === "10:00" ? "true" : "false" },
-        t,
+        clock(t),
       ),
     ),
   );
@@ -247,7 +247,7 @@ function previewDone() {
         "div",
         { class: "summary" },
         el("strong", {}, `Cut and beard trim with ${state.name}`),
-        el("span", {}, `${dateParts(addDays(today("Europe/London"), 2)).long}, 10:00`),
+        el("span", {}, `${dateParts(addDays(today("Europe/London"), 2)).long}, 10:00 AM`),
         el("span", { class: "small" }, "Reference ", el("span", { class: "ref" }, "TMXEXYVPLH")),
       ),
       el("p", { class: "muted" }, "We've emailed the details to sam@example.com."),

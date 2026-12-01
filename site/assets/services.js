@@ -112,6 +112,7 @@ async function load() {
 async function add(event) {
   event.preventDefault();
   notice("add-msg", "");
+  notice("svc-msg", "");
   const name = input("add-name").value.trim();
   const body = {
     slug: slugFrom(name),

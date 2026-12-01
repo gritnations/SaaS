@@ -1,7 +1,7 @@
 // Owner Today screen: set-up checklist, upcoming and cancelled bookings, the booking link and this week's figures.
 // All text reaches the page through textContent.
 
-import { addDays, dateParts, el, fill, money, today } from "./gn.js";
+import { addDays, clock, dateParts, el, fill, money, today } from "./gn.js";
 import { bookingChip, bookingLink, notice, owner, publicBusiness, startOwnerPage } from "./owner.js";
 import { hoursDone, servicesDone } from "./setup-model.js";
 import { saveSetup } from "./setup-save.js";
@@ -191,7 +191,7 @@ function showBookings() {
       el(
         "a",
         { class: "bk-row link-row", href: `/app/bookings/#${b.reference}` },
-        el("span", { class: "bk-time" }, b.time),
+        el("span", { class: "bk-time" }, clock(b.time)),
         el("span", { class: "who" }, el("strong", {}, b.customer_name), el("span", {}, b.service_name)),
         el("span", { class: "meta" }, bookingChip(b, data.currency), el("span", { class: "ref" }, b.reference)),
       ),

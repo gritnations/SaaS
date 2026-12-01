@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from booking.availability import clock_label, session_label
 from booking.links import CustomerLinks, as_links
 from contracts import (
     SITE_URL_PATTERN,
@@ -110,7 +111,7 @@ def trial_message(context: TrialContext) -> Message:
         The message.
     """
     local = context.ends_at.astimezone(ZoneInfo(context.time_zone))
-    ends = f"{local.day} {local:%B %Y} at {local:%H:%M}"
+    ends = f"{local.day} {local:%B %Y} at {clock_label(local.hour * 60 + local.minute)}"
     plan = context.plan_name
     keep = f"Choose {plan} on your Plan page, {context.price} a month"
     if context.kind == "started":
@@ -273,13 +274,15 @@ def when_text(context: Context) -> str:
         context: The event.
 
     Returns:
-        Text such as ``Tue 3 Nov 2026, 09:00 to 09:30 (UK time)``.
+        Text such as ``Tue 3 Nov 2026, 9:00 – 9:30 AM (UK time)``.
     """
     zone = ZoneInfo(context.time_zone)
     start = context.starts_at.astimezone(zone)
     end = context.ends_at.astimezone(zone)
     label = "UK time" if context.time_zone == "Europe/London" else context.time_zone
-    return f"{start:%a} {start.day} {start:%b %Y}, {start:%H:%M} to {end:%H:%M} ({label})"
+    length = int((end - start).total_seconds() // 60)
+    hours = session_label(start.hour * 60 + start.minute, length)
+    return f"{start:%a} {start.day} {start:%b %Y}, {hours} ({label})"
 
 
 def _ics_text(value: str) -> str:
@@ -515,8 +518,8 @@ def owner_message(context: Context) -> Message | None:
         ("Reference", context.reference),
         ("Customer", context.customer_name),
         ("Email", context.customer_email),
-        ("Phone", context.customer_phone or "-"),
-        ("Note", context.customer_note or "-"),
+        ("Phone", context.customer_phone or "Not given"),
+        ("Note", context.customer_note or "No note"),
     ]
     venue = payment_row(context)
     if venue and context.kind != "cancelled":
