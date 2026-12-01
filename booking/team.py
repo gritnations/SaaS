@@ -50,6 +50,10 @@ MAX_INVITATIONS_PER_DAY = 5
 RESEND_AFTER = timedelta(minutes=1)
 """How long an owner must wait before sending the same invitation again."""
 
+MAX_RESENDS_PER_DAY = 3
+"""How many times one invitation may be sent again in a day. With the daily limit on new invitations, this bounds
+the emails a business can cause to any address."""
+
 LINK_TAKEN = "That email address is already linked to a business. Ask the person to use another address."
 
 
@@ -430,7 +434,8 @@ class TeamService:
             NotFoundError: If there is no such open invitation.
             PermissionDeniedError: If the account is a staff member.
             InvalidChangeError: If the plan does not include staff.
-            ConflictError: If it was sent less than a minute ago, or the places are taken by others.
+            ConflictError: If it was sent less than a minute ago, it was sent again too often today, or the places are
+                taken by others.
         """
         self._invite_link("probe")
         token = secrets.token_urlsafe(32)
@@ -441,7 +446,7 @@ class TeamService:
             if not team_access_allowed(row[2], row[3], row[4], datetime.now(UTC)):
                 raise InvalidChangeError("Staff accounts are part of the Pro plan.")
             found: Any = connection.execute(
-                "SELECT name, email, sent_at FROM team_invitations "
+                "SELECT name, email, sent_at, resends, resends_since FROM team_invitations "
                 "WHERE id::text = %s AND business_id = %s AND status = 'pending' FOR UPDATE",
                 (invitation_id, business.id),
             ).fetchone()
@@ -451,10 +456,21 @@ class TeamService:
                 raise ConflictError("That invitation was sent a moment ago. Wait a minute before sending it again.")
             if self._open_places(connection, business.id, besides=invitation_id) >= MAX_STAFF:
                 raise ConflictError(f"You can have {MAX_STAFF} staff, counting invitations that are still open.")
+            # The count covers the day since the first send again; after that day it starts over.
+            same_day = found[4] > datetime.now(UTC) - timedelta(days=1)
+            if same_day and found[3] >= MAX_RESENDS_PER_DAY:
+                raise ConflictError("That invitation was sent again too many times today. Try again tomorrow.")
             connection.execute(
-                "UPDATE team_invitations SET token_hash = %s, expires_at = %s, sent_at = now() "
-                "WHERE id::text = %s AND business_id = %s",
-                (hash_token(token), expires_at, invitation_id, business.id),
+                "UPDATE team_invitations SET token_hash = %s, expires_at = %s, sent_at = now(), "
+                "resends = %s, resends_since = %s WHERE id::text = %s AND business_id = %s",
+                (
+                    hash_token(token),
+                    expires_at,
+                    found[3] + 1 if same_day else 1,
+                    found[4] if same_day else datetime.now(UTC),
+                    invitation_id,
+                    business.id,
+                ),
             )
             sent_at: Any = connection.execute(
                 "SELECT sent_at FROM team_invitations WHERE id::text = %s", (invitation_id,)

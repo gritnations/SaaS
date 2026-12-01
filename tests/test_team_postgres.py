@@ -42,7 +42,7 @@ from booking.owner import (
 )
 from booking.payments import PaymentService
 from booking.service import BookingRequest, BookingService, NotFoundError
-from booking.team import MAX_INVITATIONS_PER_DAY, PermissionChanges, TeamService
+from booking.team import MAX_INVITATIONS_PER_DAY, MAX_RESENDS_PER_DAY, PermissionChanges, TeamService
 from mail import Message
 from postgres import Database, DatabaseSettings
 
@@ -594,6 +594,36 @@ def test_invitations_per_day_are_limited(shop: Shop) -> None:
         shop.team.cancel_invitation(shop.owner, shop.slug, pending.invitation_id)
     with pytest.raises(ConflictError):
         shop.team.invite(shop.owner, shop.slug, "One Too Many", f"many-{secrets.token_hex(3)}@example.com")
+
+
+def test_sending_again_is_limited_per_day_and_starts_over_the_next_day(shop: Shop) -> None:
+    """After the daily number of resends no more go out, however long the owner waits a minute; a day later it resets."""
+    address = f"sam-{secrets.token_hex(3)}@example.com"
+    pending, _ = shop.team.invite(shop.owner, shop.slug, "Sam Staff", address)
+    wait = "UPDATE team_invitations SET sent_at = now() - interval '2 minutes' WHERE id::text = %s"
+    for _ in range(MAX_RESENDS_PER_DAY):
+        with shop.database.connection() as connection:
+            connection.execute(wait, (pending.invitation_id,))
+        shop.team.resend(shop.owner, shop.slug, pending.invitation_id)
+    sent_before = len(shop.mailer.sent)
+    with shop.database.connection() as connection:
+        connection.execute(wait, (pending.invitation_id,))
+    with pytest.raises(ConflictError, match="too many times"):
+        shop.team.resend(shop.owner, shop.slug, pending.invitation_id)
+    assert len(shop.mailer.sent) == sent_before
+    with shop.database.connection() as connection:
+        connection.execute(
+            "UPDATE team_invitations SET sent_at = now() - interval '2 minutes', "
+            "resends_since = now() - interval '25 hours' WHERE id::text = %s",
+            (pending.invitation_id,),
+        )
+    shop.team.resend(shop.owner, shop.slug, pending.invitation_id)
+    assert len(shop.mailer.sent) == sent_before + 1
+    with shop.database.connection() as connection:
+        counted = connection.execute(
+            "SELECT resends FROM team_invitations WHERE id::text = %s", (pending.invitation_id,)
+        ).fetchone()
+    assert counted is not None and counted[0] == 1
 
 
 def test_one_business_cannot_touch_anothers_team(shop: Shop) -> None:

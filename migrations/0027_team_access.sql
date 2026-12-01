@@ -16,8 +16,10 @@
 --       time, so the history stays readable after a staff member is removed. cancelled_by accepts 'staff'.
 --     * email_log: accepts the invitation email, the email to the owner about a staff cancel, and the 'staff' role.
 --
--- The API role may now also update and delete business members (to change switches and to remove staff) and
--- reads and writes invitations. Nothing here is readable through the public data roles.
+-- The API role may now also change the four switches of a business member and delete members (to remove staff), and
+-- it reads and writes invitations. It cannot change a member's role, account or business. An invitation counts how
+-- many times it was sent again in the current day, so sending again cannot be used to email an address without
+-- limit. Nothing here is readable through the public data roles.
 --
 -- Everything, including the ledger row, is in one DO block, so it succeeds or fails together whichever tool
 -- applies the file.
@@ -45,6 +47,8 @@ BEGIN
         created_at  timestamptz NOT NULL DEFAULT now(),
         sent_at     timestamptz NOT NULL DEFAULT now(),
         expires_at  timestamptz NOT NULL,
+        resends       integer     NOT NULL DEFAULT 0 CHECK (resends >= 0),
+        resends_since timestamptz NOT NULL DEFAULT now(),
         accepted_by uuid,
         accepted_at timestamptz,
         CONSTRAINT team_invitations_accepted_has_account CHECK (
@@ -63,7 +67,9 @@ BEGIN
         REVOKE ALL ON team_invitations FROM authenticated;
     END IF;
     GRANT SELECT, INSERT, UPDATE ON team_invitations TO app_api;
-    GRANT UPDATE, DELETE ON business_members TO app_api;
+    GRANT UPDATE (can_add_bookings, can_cancel_refund, can_request_payment, can_manage_days_off)
+        ON business_members TO app_api;
+    GRANT DELETE ON business_members TO app_api;
 
     ALTER TABLE bookings
         ADD COLUMN created_by        uuid,
