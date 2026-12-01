@@ -2,10 +2,12 @@
 
 import { el, fill } from "./gn.js";
 import { notice, owner, startOwnerPage } from "./owner.js";
-import { writeFlag } from "./setup-model.js";
+import { wireConfirm } from "./setup-save.js";
 
 const input = (id) => document.getElementById(id);
 let slug = "";
+/** The "These are right" control. */
+let confirmStep;
 
 /**
  * Make a service's public identifier from its name.
@@ -74,6 +76,7 @@ function card(s) {
     save.disabled = false;
     message.className = result.status === 200 ? "small ok" : "small error";
     message.textContent = result.status === 200 ? "Saved ✓" : "It couldn't be saved. Check the values and try again.";
+    if (result.status === 200) confirmStep.saved();
   });
   const box = el(
     "div",
@@ -95,7 +98,6 @@ async function load() {
     fill(input("svc-list"), el("p", { class: "muted" }, "Services couldn't load. Refresh the page to try again."));
     return;
   }
-  writeFlag("seen_services", slug);
   if (!result.data.length) {
     fill(input("svc-list"), el("p", { class: "muted" }, "No services yet. Add your first one below."));
     return;
@@ -128,6 +130,7 @@ async function add(event) {
     input("add-min").value = "30";
     input("add-price").value = "0";
     notice("svc-msg", `Added ${name}. It's on your booking page now.`, true);
+    confirmStep.saved();
     await load();
     return;
   }
@@ -145,6 +148,7 @@ async function start() {
   if (!page) return;
   slug = page.slug;
   input("add-form").addEventListener("submit", add);
+  confirmStep = wireConfirm(slug, "services_checked", input("svc-list"));
   await load();
 }
 

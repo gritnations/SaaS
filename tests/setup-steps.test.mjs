@@ -1,12 +1,12 @@
 // Tests for the set-up box rules. Run with: node --test tests/setup-steps.test.mjs
 //
-// What these tests establish: what sign-up creates does not tick a step by itself; changing it, or opening the screen,
+// What these tests establish: what sign-up creates does not tick a step by itself; changing it, or confirming it,
 // does; a step is never ticked without a bookable service or an open day; and a failed load ticks nothing.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DEFAULT_SERVICE, hoursDone, readFlag, servicesDone, writeFlag } from "../site/assets/setup-model.js";
+import { DEFAULT_SERVICE, hoursDone, servicesDone } from "../site/assets/setup-model.js";
 
 const fresh = { ...DEFAULT_SERVICE, active: true };
 const week = (days = [1, 2, 3, 4, 5], start = "09:00", end = "17:00") => ({
@@ -19,7 +19,7 @@ test("a new business has neither step done", () => {
   assert.equal(hoursDone(week([1, 2, 3, 4, 5], "09:00:00", "17:00:00"), false), false);
 });
 
-test("opening the screen ticks the step even with the defaults kept", () => {
+test("confirming ticks the step even with the defaults kept", () => {
   assert.equal(servicesDone([fresh], true), true);
   assert.equal(hoursDone(week(), true), true);
 });
@@ -51,25 +51,4 @@ test("changing the hours ticks the step without a visit", () => {
 test("nothing is ticked without a bookable service, an open day or a loaded answer", () => {
   for (const services of [null, [], [{ ...fresh, active: false }]]) assert.equal(servicesDone(services, true), false);
   for (const hours of [null, {}, { blocks: [] }]) assert.equal(hoursDone(hours, true), false);
-});
-
-test("flags are kept for each business, and broken storage reads as not set", () => {
-  const kept = new Map();
-  globalThis.localStorage = {
-    getItem: (key) => kept.get(key) ?? null,
-    setItem: (key, value) => kept.set(key, value),
-    removeItem: (key) => kept.delete(key),
-  };
-  writeFlag("setup_hidden", "one");
-  assert.equal(readFlag("setup_hidden", "one"), true);
-  assert.equal(readFlag("setup_hidden", "two"), false);
-  writeFlag("setup_hidden", "one", false);
-  assert.equal(readFlag("setup_hidden", "one"), false);
-  const blocked = () => {
-    throw new Error("blocked");
-  };
-  globalThis.localStorage = { getItem: blocked, setItem: blocked, removeItem: blocked };
-  assert.doesNotThrow(() => writeFlag("seen_hours", "one"));
-  assert.equal(readFlag("seen_hours", "one"), false);
-  delete globalThis.localStorage;
 });

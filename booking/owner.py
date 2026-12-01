@@ -547,6 +547,67 @@ _REMINDER_COLUMNS = {
 }
 
 
+class SetupState(BaseModel):
+    """What a business has confirmed on its set-up steps.
+
+    Attributes:
+        services_checked: The owner has confirmed or saved the services.
+        hours_checked: The owner has confirmed or saved the opening hours.
+        link_shared: The owner has copied or shared the booking link.
+        hidden: The set-up box is put away.
+    """
+
+    model_config = STRICT
+
+    services_checked: bool
+    hours_checked: bool
+    link_shared: bool
+    hidden: bool
+
+
+class SetupChanges(BaseModel):
+    """Changes to the set-up steps. Only the fields given are changed, and a confirmed step stays confirmed.
+
+    Attributes:
+        services_checked: ``True`` to record that the services are confirmed.
+        hours_checked: ``True`` to record that the opening hours are confirmed.
+        link_shared: ``True`` to record that the booking link has been shared.
+        hidden: Put the set-up box away, or bring it back.
+    """
+
+    model_config = STRICT
+
+    services_checked: bool | None = None
+    hours_checked: bool | None = None
+    link_shared: bool | None = None
+    hidden: bool | None = None
+
+    @model_validator(mode="after")
+    def check_values(self) -> "SetupChanges":
+        """Refuse ``None``, and refuse taking a confirmation back.
+
+        Returns:
+            The changes.
+
+        Raises:
+            ValueError: If a field is given as ``None``, or a step is given as ``False``.
+        """
+        for name in sorted(self.model_fields_set):
+            value = getattr(self, name)
+            if value is None:
+                raise ValueError(f"{name} cannot be cleared")
+            if name != "hidden" and not value:
+                raise ValueError(f"{name} can only be set to true")
+        return self
+
+
+_SETUP_STEPS = {
+    "services_checked": "services_checked_at",
+    "hours_checked": "hours_checked_at",
+    "link_shared": "link_shared_at",
+}
+
+
 class OwnerService:
     """Owner operations backed by PostgreSQL."""
 
@@ -1246,6 +1307,70 @@ class OwnerService:
                     (*(getattr(changes, name) for name in fields), business.id),
                 )
             return self._reminder_settings(connection, business)
+
+    @staticmethod
+    def _setup_state(connection: psycopg.Connection[Any], business: Business) -> SetupState:
+        """Read a business's set-up steps.
+
+        Args:
+            connection: An open connection.
+            business: The business.
+
+        Returns:
+            The state.
+        """
+        row: Any = connection.execute(
+            "SELECT services_checked_at IS NOT NULL, hours_checked_at IS NOT NULL, link_shared_at IS NOT NULL, "
+            "setup_hidden FROM businesses WHERE id = %s",
+            (business.id,),
+        ).fetchone()
+        return SetupState(services_checked=row[0], hours_checked=row[1], link_shared=row[2], hidden=row[3])
+
+    def setup_state(self, account: str, slug: str) -> SetupState:
+        """Read what a business has confirmed on its set-up steps.
+
+        Args:
+            account: The verified account identifier.
+            slug: The business's public identifier.
+
+        Returns:
+            The state.
+
+        Raises:
+            NotFoundError: If the account does not manage the business.
+        """
+        with self._database.connection() as connection:
+            return self._setup_state(connection, self._member_business(connection, account, slug))
+
+    def update_setup_state(self, account: str, slug: str, changes: SetupChanges) -> SetupState:
+        """Record confirmed set-up steps, or put the set-up box away. A repeat changes nothing.
+
+        Args:
+            account: The verified account identifier.
+            slug: The business's public identifier.
+            changes: The fields to change, checked by the record.
+
+        Returns:
+            The updated state.
+
+        Raises:
+            NotFoundError: If the account does not manage the business.
+        """
+        given = changes.model_fields_set
+        assignments = [
+            f"{column} = COALESCE({column}, now())" for name, column in _SETUP_STEPS.items() if name in given
+        ]
+        values: list[object] = []
+        if "hidden" in given:
+            assignments.append("setup_hidden = %s")
+            values.append(changes.hidden)
+        with self._database.connection() as connection:
+            business = self._member_business(connection, account, slug)
+            if assignments:
+                connection.execute(
+                    f"UPDATE businesses SET {', '.join(assignments)} WHERE id = %s", (*values, business.id)
+                )
+            return self._setup_state(connection, business)
 
     def cancel_booking(self, account: str, slug: str, reference: str) -> tuple[Business, OwnerBooking]:
         """Cancel a booking on the business's behalf. No deadline applies; the customer is emailed.

@@ -14,6 +14,7 @@ Routes:
     * ``GET`` and ``PUT /owner/businesses/{business}/hours``.
     * ``GET`` and ``PATCH /owner/businesses/{business}/settings``.
     * ``GET`` and ``PATCH /owner/businesses/{business}/reminders``: what reminder emails customers get.
+    * ``GET`` and ``PATCH /owner/businesses/{business}/setup``: confirmed set-up steps.
     * ``/owner/businesses/{business}/look...``: the booking page look editor (``api.look``).
 
 Responses carry customer details, so the ingress boundary's ``Cache-Control: no-store`` applies.
@@ -51,6 +52,8 @@ from booking.owner import (
     ServiceChanges,
     Settings,
     SettingsChanges,
+    SetupChanges,
+    SetupState,
     TimeOff,
 )
 from booking.payments import InvalidOptionsError, PaymentsBackend, PaymentSettings, PlanRequiredError
@@ -161,6 +164,31 @@ class OwnerBackend(Protocol):
 
         Returns:
             The updated settings.
+        """
+        ...
+
+    def setup_state(self, account: str, slug: str) -> SetupState:
+        """See :meth:`booking.owner.OwnerService.setup_state`.
+
+        Args:
+            account: The verified account identifier.
+            slug: Business slug.
+
+        Returns:
+            The state.
+        """
+        ...
+
+    def update_setup_state(self, account: str, slug: str, changes: SetupChanges) -> SetupState:
+        """See :meth:`booking.owner.OwnerService.update_setup_state`.
+
+        Args:
+            account: The verified account identifier.
+            slug: Business slug.
+            changes: The changes.
+
+        Returns:
+            The updated state.
         """
         ...
 
@@ -758,6 +786,66 @@ class SettingsOut(BaseModel):
     public_email: str | None = None
 
 
+class SetupOut(BaseModel):
+    """What a business has confirmed on its set-up steps.
+
+    Attributes:
+        services_checked: The services are confirmed.
+        hours_checked: The opening hours are confirmed.
+        link_shared: The booking link has been shared.
+        hidden: The set-up box is put away.
+    """
+
+    services_checked: bool
+    hours_checked: bool
+    link_shared: bool
+    hidden: bool
+
+
+class SetupBody(BaseModel):
+    """Changes to the set-up steps. Only the fields sent are changed; sending the same body again is safe.
+
+    Attributes:
+        services_checked: ``true`` confirms the services. A confirmation cannot be taken back.
+        hours_checked: ``true`` confirms the opening hours.
+        link_shared: ``true`` records that the booking link was shared.
+        hidden: Put the set-up box away, or bring it back.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    services_checked: Annotated[bool, Field(strict=True)] | None = None
+    hours_checked: Annotated[bool, Field(strict=True)] | None = None
+    link_shared: Annotated[bool, Field(strict=True)] | None = None
+    hidden: Annotated[bool, Field(strict=True)] | None = None
+
+    @model_validator(mode="after")
+    def check_values(self) -> "SetupBody":
+        """Refuse ``null``, and refuse taking a confirmation back.
+
+        Returns:
+            The body.
+
+        Raises:
+            ValueError: If a field is ``null``, or a step is ``false``.
+        """
+        for name in sorted(self.model_fields_set):
+            value = getattr(self, name)
+            if value is None:
+                raise ValueError(f"{name} cannot be null")
+            if name != "hidden" and not value:
+                raise ValueError(f"{name} can only be true")
+        return self
+
+    def changes(self) -> SetupChanges:
+        """Turn the body into the service's changes.
+
+        Returns:
+            Only the fields sent.
+        """
+        return SetupChanges(**{name: getattr(self, name) for name in self.model_fields_set})
+
+
 class RemindersOut(BaseModel):
     """A business's reminder settings.
 
@@ -994,6 +1082,23 @@ def _booking_out(business: Business, booking: OwnerBooking) -> OwnerBookingOut:
         customer_note=booking.customer_note,
         created_at=booking.created_at.astimezone(zone).isoformat(),
         payment_status=booking.payment_status,
+    )
+
+
+def _setup_out(state: SetupState) -> SetupOut:
+    """Convert the set-up steps for the response.
+
+    Args:
+        state: The state.
+
+    Returns:
+        Its public form.
+    """
+    return SetupOut(
+        services_checked=state.services_checked,
+        hours_checked=state.hours_checked,
+        link_shared=state.link_shared,
+        hidden=state.hidden,
     )
 
 
@@ -1556,6 +1661,34 @@ def build_router(
             The entries that remain.
         """
         return TimeOffListOut(entries=_time_off_out(answer(lambda: service().remove_time_off(who, business, entry))))
+
+    @router.get("/businesses/{business}/setup", response_model=SetupOut)
+    def get_setup(who: Account, business: Slug) -> SetupOut:
+        """Read the set-up steps.
+
+        Args:
+            who: The verified account.
+            business: Business slug.
+
+        Returns:
+            The state.
+        """
+        return _setup_out(answer(lambda: service().setup_state(who, business)))
+
+    @router.patch("/businesses/{business}/setup", response_model=SetupOut)
+    def patch_setup(who: Account, business: Slug, body: SetupBody) -> SetupOut:
+        """Record confirmed set-up steps, or put the set-up box away.
+
+        Args:
+            who: The verified account.
+            business: Business slug.
+            body: The changes.
+
+        Returns:
+            The updated state.
+        """
+        changes = body.changes()
+        return _setup_out(answer(lambda: service().update_setup_state(who, business, changes)))
 
     @router.get("/businesses/{business}/reminders", response_model=RemindersOut)
     def get_reminders(who: Account, business: Slug) -> RemindersOut:

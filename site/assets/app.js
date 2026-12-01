@@ -3,7 +3,8 @@
 
 import { addDays, dateParts, el, fill, money, today } from "./gn.js";
 import { bookingChip, bookingLink, notice, owner, publicBusiness, startOwnerPage } from "./owner.js";
-import { hoursDone, readFlag, servicesDone, writeFlag } from "./setup-model.js";
+import { hoursDone, servicesDone } from "./setup-model.js";
+import { saveSetup } from "./setup-save.js";
 
 const input = (id) => document.getElementById(id);
 let tab = "upcoming";
@@ -37,32 +38,36 @@ function showHeader() {
 /** The answers the set-up box was last drawn from, or null before the first drawing. */
 let setupParts = null;
 
+/** Changes made before the checklist loaded, so that the loaded answer does not undo them. */
+const pending = {};
+
 /**
  * Build the set-up checklist.
- * @param {{services: any, hours: any, payments: any}} parts The owner answers, or null where they failed.
+ * @param {{services: any, hours: any, payments: any, setup: any}} parts The owner answers, or null where they
+ *   failed.
  */
 function showSetup(parts) {
   setupParts = parts;
-  let shared;
-  try {
-    shared = localStorage.getItem(`gn_shared_${data.slug}`) === "1";
-  } catch {
-    shared = false;
-  }
+  const saved = parts.setup || {};
   const steps = [
     {
       name: "Check your services",
       note: "Names, length and price",
-      done: servicesDone(parts.services, readFlag("seen_services", data.slug)),
+      done: servicesDone(parts.services, Boolean(saved.services_checked)),
       href: "/app/services/",
     },
     {
       name: "Check your opening hours",
       note: "The days and times you take bookings",
-      done: hoursDone(parts.hours, readFlag("seen_hours", data.slug)),
+      done: hoursDone(parts.hours, Boolean(saved.hours_checked)),
       href: "/app/hours/",
     },
-    { name: "Share your link", note: "Copy it or send it to customers", done: shared, href: "#share" },
+    {
+      name: "Share your link",
+      note: "Copy it or send it to customers",
+      done: Boolean(saved.link_shared),
+      href: "#share",
+    },
     {
       name: "Take card payments (optional)",
       note: "Connect Stripe for online payments",
@@ -94,24 +99,48 @@ function showSetup(parts) {
       ),
     ),
   );
-  const hidden = readFlag("setup_hidden", data.slug);
+  const hidden = Boolean(saved.hidden);
   input("setup").hidden = hidden;
   input("setup-show").hidden = !hidden;
+}
+
+/**
+ * Show a set-up change at once, then save it to the business.
+ * @param {object} change For example { hidden: true }.
+ */
+function keepSetup(change) {
+  if (setupParts) showSetup({ ...setupParts, setup: { ...setupParts.setup, ...change } });
+  else Object.assign(pending, change);
+  saveSetup(data.slug, change).then((saved) => {
+    if (!saved) notice("app-msg", "That couldn't be saved. Check your connection and try again.");
+  });
 }
 
 /** Wire the buttons that put the set-up box away and bring it back. */
 function wireSetup() {
   const put = (hidden, focus) => {
-    writeFlag("setup_hidden", data.slug, hidden);
-    input("setup").hidden = hidden;
-    input("setup-show").hidden = !hidden;
+    keepSetup({ hidden });
     input(focus).focus();
   };
   input("setup-hide").addEventListener("click", () => put(true, "setup-show-btn"));
   input("setup-show-btn").addEventListener("click", () => put(false, "setup-hide"));
-  // Coming back with the browser's Back button can show the page as it was left, so redraw the ticks.
+  // Coming back with the browser's Back button can show the page as it was left, so load the ticks again.
   window.addEventListener("pageshow", (event) => {
-    if (event.persisted && setupParts) showSetup(setupParts);
+    if (event.persisted && setupParts) loadSetup();
+  });
+}
+
+/** Load what the set-up box is drawn from, then draw it. */
+async function loadSetup() {
+  const [services, hours, payments, setup] = await Promise.all(
+    ["services", "hours", "payments", "setup"].map((part) => owner(`/businesses/${data.slug}/${part}`)),
+  );
+  const answer = (result) => (result.status === 200 ? result.data : null);
+  showSetup({
+    services: answer(services),
+    hours: answer(hours),
+    payments: answer(payments),
+    setup: { ...answer(setup), ...pending },
   });
 }
 
@@ -186,13 +215,9 @@ function showWeek(monday) {
   input("st-cancelled").textContent = String(week.filter((b) => b.status === "cancelled").length);
 }
 
-/** Remember that the owner has shared the link. */
+/** Record that the owner has shared the link, once. */
 function markShared() {
-  try {
-    localStorage.setItem(`gn_shared_${data.slug}`, "1");
-  } catch {
-    // Storage unavailable: the step stays unticked.
-  }
+  if (!setupParts?.setup?.link_shared) keepSetup({ link_shared: true });
 }
 
 /** Wire the share card. */
@@ -225,7 +250,6 @@ function wireShare() {
       input("copy").click();
     }
   });
-  input("share-open").addEventListener("click", markShared);
 }
 
 /** Load everything and draw the page. */
@@ -246,12 +270,8 @@ async function start() {
   const now = today(data.zone);
   const weekday = (new Date(`${now}T12:00:00Z`).getUTCDay() + 6) % 7;
   const monday = addDays(now, -weekday);
-  const [bookings, services, hours, payments] = await Promise.all([
-    owner(`/businesses/${data.slug}/bookings?start=${monday}&days=14`),
-    owner(`/businesses/${data.slug}/services`),
-    owner(`/businesses/${data.slug}/hours`),
-    owner(`/businesses/${data.slug}/payments`),
-  ]);
+  const setupLoaded = loadSetup();
+  const bookings = await owner(`/businesses/${data.slug}/bookings?start=${monday}&days=14`);
   if (bookings.status === 200 && bookings.data && Array.isArray(bookings.data.bookings)) {
     data.zone = bookings.data.time_zone || data.zone;
     data.bookings = bookings.data.bookings;
@@ -260,12 +280,7 @@ async function start() {
   } else {
     fill(input("bk-list"), el("p", { class: "pad muted" }, "Bookings couldn't load. Refresh the page to try again."));
   }
-  showSetup({
-    services: services.status === 200 ? services.data : null,
-    hours: hours.status === 200 ? hours.data : null,
-    payments: payments.status === 200 ? payments.data : null,
-  });
-  notice("app-msg", "");
+  await setupLoaded;
 }
 
 input("tab-upcoming").addEventListener("click", () => {
