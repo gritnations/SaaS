@@ -55,7 +55,8 @@ function destination() {
     } catch {
       return "/signin/";
     }
-    return "/app/";
+    // A new sign-up has no business yet, so it goes straight to set-up, which forwards anyone who already has one.
+    return type === "signup" ? "/app/setup/" : "/app/";
   }
   if (hash.get("error") || hash.get("error_description")) return "/signin/?link=expired";
 

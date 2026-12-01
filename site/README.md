@@ -50,7 +50,7 @@ replaces an earlier version if there is one. Use a new version for every upload.
 
 | Arrives with                                          | Goes to                                     |
 | ----------------------------------------------------- | ------------------------------------------- |
-| `#access_token=…&type=signup` (confirmation email)    | `/app/` (then `/app/setup/` if no business) |
+| `#access_token=…&type=signup` (confirmation email)    | `/app/setup/` (then `/app/` if a business)  |
 | `#access_token=…&type=recovery` (reset email)         | `/signin/` new-password step                |
 | `#error=…` (expired email link)                       | `/signin/?link=expired`                     |
 | `#billing=…` (Stripe plan checkout or portal)         | `/app/plan/`                                |
