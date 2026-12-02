@@ -1,6 +1,7 @@
 // Owner Today screen: set-up checklist, upcoming and cancelled bookings, the booking link and this week's figures.
 // All text reaches the page through textContent.
 
+import { mayAddBookings } from "./add-booking.js";
 import { addDays, dateParts, el, fill, money, today } from "./gn.js";
 import { bookingChip, bookingLink, notice, owner, publicBusiness, startOwnerPage } from "./owner.js";
 import { hoursDone, servicesDone } from "./setup-model.js";
@@ -259,6 +260,7 @@ async function start() {
   data.slug = page.slug;
   data.name = page.business.name;
   data.staff = page.role === "staff";
+  input("add-link").hidden = !mayAddBookings(page);
   const pub = await publicBusiness(data.slug);
   if (pub) {
     data.currency = pub.currency || data.currency;

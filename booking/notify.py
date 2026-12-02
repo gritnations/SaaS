@@ -188,6 +188,9 @@ class Context(BaseModel):
         price_minor: The booking's price in minor units.
         currency: The business's ISO 4217 currency.
         reminder_note: The business's note for its reminders, or ``None``.
+        added_by_name: The name of the owner or staff member who added the booking, or ``None`` when the customer
+            booked it.
+        added_by_owner: The booking was added by the business's owner, who needs no email about it.
     """
 
     model_config = STRICT
@@ -214,6 +217,8 @@ class Context(BaseModel):
     currency: Currency = "GBP"
     reminder_note: StoredReminderNote | None = None
     cancelled_by_name: Annotated[str, StringConstraints(max_length=100)] | None = None
+    added_by_name: Annotated[str, StringConstraints(max_length=100)] | None = None
+    added_by_owner: bool = False
 
 
 def manage_url(site_url: str, slug: str, reference: str, token: str) -> str:
@@ -561,6 +566,8 @@ def owner_message(context: Context) -> Message | None:
     """
     if not context.contact_email or (context.kind == "cancelled" and context.cancelled_by == "owner"):
         return None
+    if context.kind == "confirmed" and context.added_by_owner:
+        return None
     verb = {"confirmed": "New booking", "cancelled": "Booking cancelled", "moved": "Booking moved"}[context.kind]
     rows = [
         ("Service", context.service_name),
@@ -579,6 +586,8 @@ def owner_message(context: Context) -> Message | None:
         rows.append(refund)
     if context.kind == "cancelled" and context.cancelled_by == "staff":
         rows.append(("Cancelled by", context.cancelled_by_name or "A staff member"))
+    if context.kind == "confirmed" and context.added_by_name:
+        rows.append(("Added by", context.added_by_name))
     title = f"{verb}: {context.customer_name}"
     intro = f"{verb} for {context.business_name}."
     footer = "Reply to this email to contact the customer."
@@ -615,7 +624,9 @@ def site_url_from_environment(environ: Mapping[str, str], name: str = SITE_URL_E
 _CONTEXT_QUERY = (
     "SELECT b.business_id::text, z.name, z.slug, z.time_zone, z.contact_email, z.meeting_link, b.reference, s.name, "
     "b.starts_at, b.ends_at, b.customer_name, b.customer_email, b.customer_phone, b.customer_note, b.cancelled_by, "
-    "b.move_count, b.payment_status, b.price_minor, z.currency, z.reminder_note, b.cancelled_by_name "
+    "b.move_count, b.payment_status, b.price_minor, z.currency, z.reminder_note, b.cancelled_by_name, "
+    "b.created_by_name, EXISTS (SELECT 1 FROM business_members m WHERE m.business_id = b.business_id "
+    "AND m.user_id = b.created_by AND m.role = 'owner') "
     "FROM bookings b JOIN businesses z ON z.id = b.business_id JOIN services s ON s.id = b.service_id "
     "WHERE b.id = %s"
 )
@@ -684,6 +695,8 @@ class Notifier:
             currency=str(row[18]).strip(),
             reminder_note=row[19],
             cancelled_by_name=row[20],
+            added_by_name=row[21],
+            added_by_owner=bool(row[22]),
         )
         return str(row[0]), context
 

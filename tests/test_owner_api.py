@@ -15,6 +15,7 @@ from helpers import ORIGIN, TRUSTED_HOST, FakeDatabase
 
 from api.auth import TokenError
 from api.main import create_api
+from booking.availability import Slot
 from booking.owner import (
     ConflictError,
     HoursBlock,
@@ -33,7 +34,17 @@ from booking.owner import (
     SetupState,
     TimeOff,
 )
-from booking.service import Business, NotFoundError
+from booking.service import (
+    BookingRequest,
+    Business,
+    DayAvailability,
+    IdempotencyKeyReuseError,
+    InvalidSlotError,
+    NotFoundError,
+    PaymentUnavailableError,
+    Service,
+    SlotTakenError,
+)
 from main import create_app
 from postgres import DatabaseUnavailableError
 
@@ -425,6 +436,66 @@ class FakeOwners:
         self._record("update_settings", account, slug, changes)
         return SETTINGS
 
+    def open_times(
+        self, account: str, slug: str, service_slug: str, start: date, days: int
+    ) -> tuple[Business, Service, list[DayAvailability]]:
+        """Return one day with one open and one taken session.
+
+        Args:
+            account: The account.
+            slug: Business slug.
+            service_slug: The service.
+            start: First local date.
+            days: Number of days.
+
+        Returns:
+            The business, the service and the day.
+        """
+        self._record("open_times", account, slug, service_slug, start, days)
+        first = datetime(2026, 10, 20, 8, 0, tzinfo=UTC)
+        later = datetime(2026, 10, 20, 9, 0, tzinfo=UTC)
+        slots = [
+            Slot(time="09:00", label="9:00 – 9:30 AM", starts_at=first, ends_at=first, available=True),
+            Slot(time="10:00", label="10:00 – 10:30 AM", starts_at=later, ends_at=later, available=False),
+        ]
+        return (
+            BUSINESS,
+            Service(id="service-id", slug=service_slug, name="Introductory call", duration_minutes=30, price_minor=0),
+            [DayAvailability(date=start, slots=slots)],
+        )
+
+    def add_booking(self, account: str, slug: str, request: BookingRequest) -> tuple[Business, OwnerBooking]:
+        """Return the sample booking as the new one.
+
+        Args:
+            account: The account.
+            slug: Business slug.
+            request: The booking.
+
+        Returns:
+            The business and the booking.
+        """
+        self._record("add_booking", account, slug, request)
+        return BUSINESS, BOOKING
+
+    def move_booking(
+        self, account: str, slug: str, reference: str, day: date, start: str
+    ) -> tuple[Business, OwnerBooking]:
+        """Return the sample booking.
+
+        Args:
+            account: The account.
+            slug: Business slug.
+            reference: Reference.
+            day: The new date.
+            start: The new start.
+
+        Returns:
+            The business and the booking.
+        """
+        self._record("move_booking", account, slug, reference, day, start)
+        return BUSINESS, BOOKING
+
 
 def client_for(owners: FakeOwners | None, verifier: FakeVerifier | None = None) -> TestClient:
     """Build a test client around the full application.
@@ -472,6 +543,9 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
     ("get", "/owner/businesses/example/reminders", None),
     ("patch", "/owner/businesses/example/reminders", {"day_enabled": False}),
     ("patch", "/owner/businesses/example/settings", {"window_days": 14}),
+    ("get", "/owner/businesses/example/open-times?service=intro&start=2026-10-20", None),
+    ("post", "/owner/businesses/example/bookings", None),
+    ("post", "/owner/businesses/example/bookings/ZA2JBN2C5B/move", {"date": "2026-10-21", "time": "10:00"}),
 ]
 
 
@@ -914,3 +988,147 @@ def test_unusable_set_up_changes_are_rejected(body: dict[str, Any]) -> None:
     owners = FakeOwners()
     assert signed_in(owners).patch(SETUP_PATH, headers=GOOD, json=body).status_code == 422
     assert owners.calls == []
+
+
+ADDED = {
+    "service": "intro",
+    "date": "2026-10-20",
+    "time": "09:00",
+    "name": "Phone Customer",
+    "email": "phone@example.com",
+    "phone": "+44 7700 900001",
+    "pay": "venue",
+}
+
+
+def test_adding_a_booking_passes_the_validated_request_and_the_key() -> None:
+    """A booking the business adds reaches the service with its fields and the idempotency key."""
+    owners = FakeOwners()
+    response = signed_in(owners).post(
+        "/owner/businesses/example/bookings", headers={**GOOD, "Idempotency-Key": "add-12345678"}, json=ADDED
+    )
+    assert response.status_code == 201
+    assert response.json()["reference"] == "ZA2JBN2C5B"
+    name, (account, slug, request) = owners.calls[0]
+    assert (name, account, slug) == ("add_booking", ACCOUNT, "example")
+    assert request.email == "phone@example.com"
+    assert (request.service, request.date, request.time, request.pay) == ("intro", date(2026, 10, 20), "09:00", "venue")
+    assert request.idempotency_key == "add-12345678"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"email": None},
+        {"email": "not-an-email"},
+        {"name": ""},
+        {"time": "9am"},
+        {"pay": "card"},
+        {"extra": "field"},
+    ],
+)
+def test_unusable_added_bookings_are_rejected(change: dict[str, Any]) -> None:
+    """The email is required and the same checks as a customer's booking apply, before the service is called."""
+    owners = FakeOwners()
+    body = {key: value for key, value in {**ADDED, **change}.items() if value is not None}
+    response = signed_in(owners).post("/owner/businesses/example/bookings", headers=GOOD, json=body)
+    assert response.status_code == 422
+    assert owners.calls == []
+
+
+def test_a_malformed_idempotency_key_is_rejected() -> None:
+    """The key has the same shape as on the customer's booking route."""
+    owners = FakeOwners()
+    response = signed_in(owners).post(
+        "/owner/businesses/example/bookings", headers={**GOOD, "Idempotency-Key": "short"}, json=ADDED
+    )
+    assert response.status_code == 422
+    assert owners.calls == []
+
+
+@pytest.mark.parametrize(
+    ("outcome", "status"),
+    [
+        (InvalidSlotError("That time is not available."), 409),
+        (SlotTakenError("That time has just been booked."), 409),
+        (PaymentUnavailableError("A booking you add can't be paid online yet. Choose pay at the venue."), 422),
+        (IdempotencyKeyReuseError("That key was used for a different booking."), 422),
+    ],
+)
+def test_added_booking_outcomes_map_to_http_answers(outcome: Exception, status: int) -> None:
+    """A taken or closed time is a conflict; a way of paying that is not offered, or a reused key, is refused."""
+    response = signed_in(FakeOwners(fail_with=outcome)).post(
+        "/owner/businesses/example/bookings", headers=GOOD, json=ADDED
+    )
+    assert response.status_code == status
+    assert response.json()["detail"] == str(outcome)
+
+
+def test_open_times_list_each_session_without_internal_ids() -> None:
+    """The business sees open and taken sessions for the service, and never the service's internal id."""
+    owners = FakeOwners()
+    response = signed_in(owners).get(
+        "/owner/businesses/example/open-times?service=intro&start=2026-10-20&days=3", headers=GOOD
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body == {
+        "service": "intro",
+        "duration_minutes": 30,
+        "price_minor": 0,
+        "time_zone": "Europe/London",
+        "days": [
+            {
+                "date": "2026-10-20",
+                "slots": [
+                    {"time": "09:00", "label": "9:00 – 9:30 AM", "available": True},
+                    {"time": "10:00", "label": "10:00 – 10:30 AM", "available": False},
+                ],
+            }
+        ],
+    }
+    assert owners.calls == [("open_times", (ACCOUNT, "example", "intro", date(2026, 10, 20), 3))]
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["service=intro", "start=2026-10-20", "service=Bad Slug&start=2026-10-20", "service=intro&start=2026-10-20&days=0"],
+)
+def test_unusable_open_time_requests_are_rejected(query: str) -> None:
+    """The service and start are required, and the number of days is bounded."""
+    owners = FakeOwners()
+    response = signed_in(owners).get(f"/owner/businesses/example/open-times?{query}", headers=GOOD)
+    assert response.status_code == 422
+    assert owners.calls == []
+
+
+def test_moving_a_booking_passes_the_new_time() -> None:
+    """The reference, date and time reach the service as sent."""
+    owners = FakeOwners()
+    response = signed_in(owners).post(
+        "/owner/businesses/example/bookings/za2jbn2c5b/move", headers=GOOD, json={"date": "2026-10-21", "time": "10:00"}
+    )
+    assert response.status_code == 200
+    assert owners.calls == [("move_booking", (ACCOUNT, "example", "za2jbn2c5b", date(2026, 10, 21), "10:00"))]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"date": "2026-10-21"}, {"time": "10:00"}, {"date": "2026-10-21", "time": "10"}, {"date": "x", "time": "10:00"}],
+)
+def test_unusable_moves_are_rejected(body: dict[str, Any]) -> None:
+    """A move needs a date and an ``HH:MM`` time."""
+    owners = FakeOwners()
+    response = signed_in(owners).post("/owner/businesses/example/bookings/ZA2JBN2C5B/move", headers=GOOD, json=body)
+    assert response.status_code == 422
+    assert owners.calls == []
+
+
+def test_a_move_to_a_time_that_is_not_open_is_a_conflict() -> None:
+    """A closed or taken time answers 409 with the reason."""
+    owners = FakeOwners(fail_with=InvalidSlotError("That time is not available."))
+    response = signed_in(owners).post(
+        "/owner/businesses/example/bookings/ZA2JBN2C5B/move", headers=GOOD, json={"date": "2026-10-21", "time": "10:00"}
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == "That time is not available."

@@ -22,8 +22,12 @@
           <span class="muted small" id="head-sub">Every booking, by day</span>
           <h1 id="head-title">Bookings</h1>
         </div>
+        <button type="button" class="btn small" id="add-open" hidden>Add booking</button>
       </header>
       <p class="notice warn" id="app-msg" role="alert" hidden></p>
+      <section class="panel" id="add-panel" aria-labelledby="add-h" hidden>
+        <h2 id="add-h">Add a booking</h2>
+      </section>
       <section class="panel lookup" aria-labelledby="look-h">
         <h2 id="look-h">Search bookings</h2>
         <form id="search-form" class="inline-form" role="search" novalidate>

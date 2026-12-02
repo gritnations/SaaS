@@ -17,6 +17,12 @@ Paid services:
     * An unpaid hold is released lazily: :func:`release_expired_holds` marks it ``expired`` before any
       new booking or move of the same business, so no scheduler is needed.
 
+Bookings added by the business:
+    * The owner, or a staff member allowed to, may add a booking for a customer (:meth:`BookingService.create_booking`
+      with ``added_by``). Opening hours, breaks, days off and other bookings apply; the notice period and the
+      booking window do not, so a phone booking for later today or far ahead is possible. A time already past is
+      never offered. Such a booking is free or paid at the venue; online payment is not offered for it.
+
 Double-booking is prevented twice: the service checks availability, and the ``bookings_no_overlap``
 exclusion constraint refuses an overlapping row even when two requests race.
 """
@@ -108,6 +114,13 @@ CHECKOUT_MINUTES = 31
 HOLD_MINUTES = CHECKOUT_MINUTES + 5
 """How long a paid booking holds its time: the checkout's life plus a margin, so that a payment made in
 the checkout's last minute still finds its time held."""
+
+ADDED_DAYS_AHEAD = 366
+"""How many days ahead, counting today, the business itself may add or move a booking to."""
+
+AddedBy = Callable[[psycopg.Connection[Any]], tuple[str, str]]
+"""Checks, on the booking's own connection, that the signed-in person may add a booking, and gives their account
+identifier and the name shown beside what they did. It raises when they may not."""
 
 
 class BookingError(Exception):
@@ -599,6 +612,7 @@ class BookingService:
         service: Service,
         dates: Sequence[date],
         exclude_reference: str | None = None,
+        for_business: bool = False,
     ) -> list[DayAvailability]:
         """Build the sessions for a run of dates inside the booking window.
 
@@ -608,13 +622,15 @@ class BookingService:
             service: The service.
             dates: Local dates, in order. Dates outside the booking window are skipped.
             exclude_reference: A booking whose own time does not count as taken.
+            for_business: The business itself is booking: the notice period and the booking window do not apply,
+                only :data:`ADDED_DAYS_AHEAD`, and any session not yet started is open.
 
         Returns:
             One entry per open date in the window that has at least one session.
         """
         zone = business.zone
         now = self._clock()
-        first, last = booking_window(now, zone, business.window_days)
+        first, last = booking_window(now, zone, ADDED_DAYS_AHEAD if for_business else business.window_days)
         wanted = [day for day in dates if first <= day <= last]
         if not wanted:
             return []
@@ -623,7 +639,7 @@ class BookingService:
         blocks = self._blocks(connection, business)
         closed = self._closed_days(connection, business, wanted[0], wanted[-1])
         booked = self._booked(connection, business, period_start, period_end, exclude_reference)
-        earliest = now + timedelta(minutes=business.notice_minutes)
+        earliest = now if for_business else now + timedelta(minutes=business.notice_minutes)
         result = []
         for day in wanted:
             if day in closed:
@@ -748,7 +764,9 @@ class BookingService:
         with self._database.connection() as connection:
             return self._replay(connection, self._business(connection, business_slug), key, fingerprint)
 
-    def create_booking(self, business_slug: str, request: BookingRequest) -> Confirmation:
+    def create_booking(
+        self, business_slug: str, request: BookingRequest, added_by: AddedBy | None = None
+    ) -> Confirmation:
         """Book a session. A free service is confirmed at once; a paid one is held until it is paid.
 
         The requested time must be an available session as :meth:`availability` would list it at this
@@ -756,9 +774,15 @@ class BookingService:
         constraint settles any race. For a paid service the checkout is created after the hold is
         committed; if that fails, the hold is released at once.
 
+        A booking added by the business (``added_by``) is checked against opening hours, breaks, days off and other
+        bookings, but not the notice period or booking window. It is free or paid at the venue, and records who
+        added it. The permission check runs first, on the same connection as the insert.
+
         Args:
             business_slug: The business's public identifier.
             request: What the customer asked for.
+            added_by: For a booking the business adds: checks the person may, and names them. ``None`` for a
+                customer's own booking.
 
         Returns:
             The booking: confirmed, or waiting for payment with the checkout link.
@@ -771,6 +795,7 @@ class BookingService:
             SlotTakenError: If another booking took the session first.
             IdempotencyKeyReuseError: If the idempotency key was used for a different request.
             postgres.DatabaseUnavailableError: If the database cannot be reached.
+            Exception: Whatever ``added_by`` raises when the person may not add a booking.
         """
         if time_to_minutes(request.time) is None:
             raise InvalidSlotError("That time is not available.")
@@ -778,17 +803,21 @@ class BookingService:
         fingerprint = request_fingerprint(request) if key else None
         try:
             with self._database.connection() as connection:
+                who = added_by(connection) if added_by is not None else None
                 business = self._business(connection, business_slug)
                 if key and fingerprint:
                     earlier = self._replay(connection, business, key, fingerprint)
                     if earlier is not None:
                         return earlier
                 service = self._service(connection, business, request.service)
-                method = self._payment_method(business, service, request.pay)
+                if who is None:
+                    method = self._payment_method(business, service, request.pay)
+                else:
+                    method = self._added_payment_method(business, service, request.pay)
                 paid = method == "online"
                 wait_for_days_off(connection, business.id)
                 release_expired_holds(connection, business.id)
-                days = self._days(connection, business, service, [request.date])
+                days = self._days(connection, business, service, [request.date], for_business=who is not None)
                 slot = next(
                     (s for day in days for s in day.slots if s.time == request.time and s.available),
                     None,
@@ -806,9 +835,10 @@ class BookingService:
                 row = connection.execute(
                     "INSERT INTO bookings (business_id, service_id, reference, status, starts_at, ends_at, "
                     "blocked_until, price_minor, customer_name, customer_email, customer_phone, customer_note, "
-                    "manage_token_hash, payment_status, hold_expires_at, idempotency_key, request_hash) "
+                    "manage_token_hash, payment_status, hold_expires_at, idempotency_key, request_hash, "
+                    "created_by, created_by_name) "
                     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-                    "CASE WHEN %s THEN now() + make_interval(mins => %s) END, %s, %s) "
+                    "CASE WHEN %s THEN now() + make_interval(mins => %s) END, %s, %s, %s, %s) "
                     "RETURNING id::text, hold_expires_at",
                     (
                         business.id,
@@ -829,6 +859,8 @@ class BookingService:
                         HOLD_MINUTES,
                         key,
                         fingerprint,
+                        None if who is None else who[0],
+                        None if who is None else who[1],
                     ),
                 ).fetchone()
         except (errors.ExclusionViolation, errors.DeadlockDetected, errors.UniqueViolation) as clash:
@@ -912,6 +944,33 @@ class BookingService:
         if not options:
             raise PaymentUnavailableError("This service cannot be booked online yet.")
         return options[0]
+
+    @staticmethod
+    def _added_payment_method(business: Business, service: Service, wanted: str | None) -> str:
+        """Choose how a booking the business adds is paid: free, or at the venue.
+
+        Args:
+            business: The business.
+            service: The booked service.
+            wanted: The choice sent, or ``None``.
+
+        Returns:
+            ``free`` for a free service, else ``venue``.
+
+        Raises:
+            PaymentUnavailableError: If online payment was asked for, or the service has a price and the business
+                does not take payment at the venue.
+        """
+        if service.price_minor == 0:
+            return "free"
+        if wanted == "online":
+            raise PaymentUnavailableError("A booking you add can't be paid online yet. Choose pay at the venue.")
+        if not business.pay_at_venue:
+            raise PaymentUnavailableError(
+                "This service has a price and the business doesn't take payment at the venue, so it can't be "
+                "added yet."
+            )
+        return "venue"
 
     def _start_checkout(
         self,

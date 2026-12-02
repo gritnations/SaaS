@@ -8,6 +8,9 @@ Routes:
     * ``GET /owner/me``: the businesses the account manages.
     * ``GET /owner/businesses/{business}/bookings``: bookings with customer details for a run of days.
     * ``GET /owner/businesses/{business}/bookings/{reference}``: one booking by reference.
+    * ``POST /owner/businesses/{business}/bookings``: add a booking for a customer (phone or walk-in).
+    * ``GET /owner/businesses/{business}/open-times``: the sessions the business may book a customer into.
+    * ``POST /owner/businesses/{business}/bookings/{reference}/move``: move a booking.
     * ``POST /owner/businesses/{business}/bookings/search``: search all bookings from typed text. A POST, so
       that customer names and email addresses stay out of web addresses and the logs that record them.
     * ``GET`` and ``POST /owner/businesses/{business}/services``; ``PATCH .../services/{service}``.
@@ -31,7 +34,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstra
 
 from api import team as team_routes
 from api.auth import TokenError, TokenVerifier
-from api.booking import PHONE_PATTERN, Slug
+from api.booking import PHONE_PATTERN, BookingBody, DayOut, IdempotencyKey, Slug, _slot_out
 from api.look import LookBackend, add_owner_routes
 from api.team import TeamBackend
 from booking.availability import session_label, time_to_minutes
@@ -62,7 +65,17 @@ from booking.owner import (
 from booking.payments import InvalidOptionsError, PaymentsBackend, PaymentSettings, PlanRequiredError
 from booking.refunds import RefundUnavailableError
 from booking.search import MAX_QUERY_LENGTH
-from booking.service import Business, NotFoundError
+from booking.service import (
+    BookingRequest,
+    Business,
+    DayAvailability,
+    IdempotencyKeyReuseError,
+    InvalidSlotError,
+    NotFoundError,
+    PaymentUnavailableError,
+    Service,
+    SlotTakenError,
+)
 from contracts import (
     SERVICE_SLUG_PATTERN,
     OwnerBusinessName,
@@ -339,8 +352,95 @@ class OwnerBackend(Protocol):
         """
         ...
 
+    def open_times(
+        self, account: str, slug: str, service_slug: str, start: date, days: int
+    ) -> tuple[Business, Service, list[DayAvailability]]:
+        """See :meth:`booking.owner.OwnerService.open_times`.
+
+        Args:
+            account: The verified account identifier.
+            slug: Business slug.
+            service_slug: The service.
+            start: First local date.
+            days: Number of days.
+
+        Returns:
+            The business, the service and each open day's sessions.
+        """
+        ...
+
+    def add_booking(self, account: str, slug: str, request: BookingRequest) -> tuple[Business, OwnerBooking]:
+        """See :meth:`booking.owner.OwnerService.add_booking`.
+
+        Args:
+            account: The verified account identifier.
+            slug: Business slug.
+            request: The booking.
+
+        Returns:
+            The business and the new booking.
+        """
+        ...
+
+    def move_booking(
+        self, account: str, slug: str, reference: str, day: date, start: str
+    ) -> tuple[Business, OwnerBooking]:
+        """See :meth:`booking.owner.OwnerService.move_booking`.
+
+        Args:
+            account: The verified account identifier.
+            slug: Business slug.
+            reference: Booking reference.
+            day: The new local date.
+            start: The new local start.
+
+        Returns:
+            The business and the booking after the move.
+        """
+        ...
+
 
 T = TypeVar("T")
+
+
+class AddBookingBody(BookingBody):
+    """A booking the business adds for a customer: the customer booking body, with the email required as there.
+
+    ``pay`` may be ``venue`` or left out; online payment for an added booking is not offered yet.
+    """
+
+
+class MoveBody(BaseModel):
+    """Where to move a booking.
+
+    Attributes:
+        date: The new local date.
+        time: The new local start as ``HH:MM``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    date: date
+    time: Annotated[str, StringConstraints(pattern=r"^\d{2}:\d{2}$")]
+
+
+class OpenTimesOut(BaseModel):
+    """The sessions the business may book a customer into.
+
+    Attributes:
+        service: The service's identifier.
+        duration_minutes: Session length.
+        price_minor: Price in minor units.
+        time_zone: IANA time zone that dates and times are in.
+        days: Open days, with their sessions.
+    """
+
+    service: str
+    duration_minutes: int
+    price_minor: int
+    time_zone: str
+    days: list[DayOut]
+
 
 ServiceSlug = Annotated[str, Path(pattern=SERVICE_SLUG_PATTERN)]
 """A service slug as it appears in a request path."""
@@ -1431,8 +1531,9 @@ def build_router(
 
         Raises:
             HTTPException: 403 not allowed for this staff member, 404 not found, 409 conflict (including a refund
-                that cannot be made automatically),
-                422 invalid change, 503 database or payment provider unreachable.
+                that cannot be made automatically, and a time that is not open or was just taken),
+                422 invalid change (including a way of paying that is not available, and an idempotency key used
+                for a different request), 503 database or payment provider unreachable.
         """
         try:
             return call()
@@ -1443,6 +1544,10 @@ def build_router(
         except ConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
         except InvalidChangeError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        except (InvalidSlotError, SlotTakenError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        except (PaymentUnavailableError, IdempotencyKeyReuseError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
         except RefundUnavailableError:
             raise HTTPException(
@@ -1767,6 +1872,87 @@ def build_router(
         """
         changes = body.changes()
         return _settings_out(answer(lambda: service().update_settings(who, business, changes)))
+
+    @router.get("/businesses/{business}/open-times", response_model=OpenTimesOut)
+    def open_times(
+        who: Account,
+        business: Slug,
+        service_slug: Annotated[str, Query(alias="service", pattern=SERVICE_SLUG_PATTERN)],
+        start: date,
+        days: Annotated[int, Query(ge=1, le=MAX_DAYS_PER_REQUEST)] = 7,
+    ) -> OpenTimesOut:
+        """List the sessions the business may book a customer into: no notice period or booking window.
+
+        Args:
+            who: The verified account.
+            business: Business slug.
+            service_slug: The service.
+            start: First local date.
+            days: Number of days.
+
+        Returns:
+            The open days with their sessions.
+        """
+        found, offered, open_days = answer(lambda: service().open_times(who, business, service_slug, start, days))
+        return OpenTimesOut(
+            service=offered.slug,
+            duration_minutes=offered.duration_minutes,
+            price_minor=offered.price_minor,
+            time_zone=found.time_zone,
+            days=[DayOut(date=day.date, slots=[_slot_out(slot) for slot in day.slots]) for day in open_days],
+        )
+
+    @router.post("/businesses/{business}/bookings", response_model=OwnerBookingOut, status_code=201)
+    def add_booking(
+        who: Account, business: Slug, body: AddBookingBody, idempotency_key: IdempotencyKey = None
+    ) -> OwnerBookingOut:
+        """Add a booking for a customer. The customer gets the usual confirmation email.
+
+        With an ``Idempotency-Key`` header, a repeat of the same request returns the booking already made.
+
+        Args:
+            who: The verified account.
+            business: Business slug.
+            body: The booking.
+            idempotency_key: The optional key for this attempt.
+
+        Returns:
+            The new booking.
+        """
+        request = BookingRequest(
+            service=body.service,
+            date=body.date,
+            time=body.time,
+            name=body.name,
+            email=body.email,
+            phone=body.phone,
+            note=body.note,
+            pay=body.pay,
+            idempotency_key=idempotency_key,
+        )
+        found, item = answer(lambda: service().add_booking(who, business, request))
+        return _booking_out(found, item)
+
+    @router.post("/businesses/{business}/bookings/{reference}/move", response_model=OwnerBookingOut)
+    def move_booking(
+        who: Account,
+        business: Slug,
+        reference: Annotated[str, Path(pattern=r"^[A-Za-z0-9]{10}$")],
+        body: MoveBody,
+    ) -> OwnerBookingOut:
+        """Move a booking to another open session. The customer is emailed the new time.
+
+        Args:
+            who: The verified account.
+            business: Business slug.
+            reference: Booking reference.
+            body: The new date and time.
+
+        Returns:
+            The booking after the move.
+        """
+        found, item = answer(lambda: service().move_booking(who, business, reference, body.date, body.time))
+        return _booking_out(found, item)
 
     @router.post("/businesses/{business}/bookings/{reference}/cancel", response_model=OwnerBookingOut)
     def cancel_booking(
