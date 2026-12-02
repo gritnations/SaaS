@@ -58,6 +58,7 @@ function details(b) {
     ...(b.added_by ? [["Added by", b.added_by]] : []),
     ...(b.hold_expires_at ? [["Held until", `${when(b.hold_expires_at)}, unless paid first`]] : []),
     ...(b.payment_link_by ? [["Payment link sent by", b.payment_link_by]] : []),
+    ...(b.status === "cancelled" && b.cancelled_by_name ? [["Cancelled by", b.cancelled_by_name]] : []),
     ["Reference", b.reference],
   ];
   const box = el(
