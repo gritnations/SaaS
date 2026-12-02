@@ -21,6 +21,7 @@ import psycopg
 from psycopg import errors
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from booking.availability import normalize_break, time_to_minutes
 from booking.refunds import refund_paid_booking
 from booking.search import read_query
 from booking.service import (
@@ -28,9 +29,17 @@ from booking.service import (
     TRIAL_DAYS,
     BookingError,
     BookingNotifier,
+    BookingRequest,
+    BookingService,
     Business,
+    DayAvailability,
+    InvalidSlotError,
     NotFoundError,
+    Service,
+    SlotTakenError,
     online_payments_allowed,
+    release_expired_holds,
+    wait_for_days_off,
 )
 from contracts import (
     PHONE_PATTERN,
@@ -713,6 +722,7 @@ class OwnerService:
         self._database = database
         self._notifier = notifier
         self._refunds = refunds
+        self._bookings = BookingService(database, notifier=notifier)
 
     @staticmethod
     def _access(
@@ -1509,6 +1519,134 @@ class OwnerService:
                     f"UPDATE businesses SET {', '.join(assignments)} WHERE id = %s", (*values, business.id)
                 )
             return self._setup_state(connection, business)
+
+    def open_times(
+        self, account: str, slug: str, service_slug: str, start: date, days: int
+    ) -> tuple[Business, Service, list[DayAvailability]]:
+        """List the sessions the business itself may book a customer into.
+
+        Opening hours, breaks, days off and other bookings apply; the notice period and the booking window do not.
+
+        Args:
+            account: The verified account identifier.
+            slug: The business's public identifier.
+            service_slug: The service.
+            start: First local date.
+            days: Number of days, capped at the same limit as a customer's request.
+
+        Returns:
+            The business, the service and each open day's sessions.
+
+        Raises:
+            NotFoundError: If the account is not on the team, or the business offers no such service.
+            PermissionDeniedError: If a staff member has not been allowed to add bookings.
+        """
+        count = min(max(days, 1), MAX_DAYS_PER_REQUEST)
+        dates = [start + timedelta(days=offset) for offset in range(count)]
+        with self._database.connection() as connection:
+            business = self._member_business(connection, account, slug, "add_bookings")
+            service = BookingService._service(connection, business, service_slug)
+            found = self._bookings._days(connection, business, service, dates, for_business=True)
+        return business, service, found
+
+    def add_booking(self, account: str, slug: str, request: BookingRequest) -> tuple[Business, OwnerBooking]:
+        """Add a booking for a customer, as a phone or walk-in booking. The customer gets the usual emails.
+
+        See :meth:`booking.service.BookingService.create_booking` with ``added_by``: the notice period and booking
+        window do not apply, and the booking is free or paid at the venue. It records who added it.
+
+        Args:
+            account: The verified account identifier.
+            slug: The business's public identifier.
+            request: The booking. The customer's email is required.
+
+        Returns:
+            The business and the new booking, or the one an earlier request with the same idempotency key made.
+
+        Raises:
+            NotFoundError: If the account is not on the team, or the business offers no such service.
+            PermissionDeniedError: If a staff member has not been allowed to add bookings.
+            booking.service.PaymentUnavailableError: If online payment was asked for, or a paid service cannot be
+                paid at the venue.
+            booking.service.InvalidSlotError: If the time is not an open session.
+            booking.service.SlotTakenError: If another booking took the time first.
+            booking.service.IdempotencyKeyReuseError: If the key was used for a different request.
+        """
+
+        def check(connection: psycopg.Connection[Any]) -> tuple[str, str]:
+            """Check the person may add bookings, on the booking's own connection, and name them."""
+            actor = self._access(connection, account, slug, "add_bookings")[1]
+            return actor.user_id, actor.name
+
+        made = self._bookings.create_booking(slug, request, added_by=check)
+        return self.booking_by_reference(account, slug, made.reference)
+
+    def move_booking(
+        self, account: str, slug: str, reference: str, day: date, start: str
+    ) -> tuple[Business, OwnerBooking]:
+        """Move a confirmed booking that has not started to another open session of the same service.
+
+        The notice period and booking window do not apply. The customer is emailed the new time.
+
+        Args:
+            account: The verified account identifier.
+            slug: The business's public identifier.
+            reference: The booking reference, in any letter case.
+            day: The new local date.
+            start: The new local start, ``HH:MM``.
+
+        Returns:
+            The business and the booking after the move.
+
+        Raises:
+            NotFoundError: If the account is not on the team, or it has no such booking.
+            PermissionDeniedError: If a staff member has not been allowed to add and move bookings.
+            InvalidChangeError: If the booking is not confirmed, or has already started.
+            booking.service.InvalidSlotError: If the new time is not an open session, or is the current time.
+            booking.service.SlotTakenError: If another booking took the new time first.
+        """
+        wanted = reference.strip().upper()
+        if not REFERENCE_PATTERN.match(wanted):
+            raise NotFoundError("Booking not found.")
+        if time_to_minutes(start) is None:
+            raise InvalidSlotError("That time is not available.")
+        try:
+            with self._database.connection() as connection:
+                business = self._member_business(connection, account, slug, "add_bookings")
+                locked: Any = connection.execute(
+                    "SELECT b.id::text, b.status, b.starts_at, s.id::text, s.slug, s.name, s.duration_minutes, "
+                    "b.price_minor FROM bookings b JOIN services s ON s.id = b.service_id "
+                    "WHERE b.business_id = %s AND b.reference = %s FOR UPDATE OF b",
+                    (business.id, wanted),
+                ).fetchone()
+                if locked is None:
+                    raise NotFoundError("Booking not found.")
+                if locked[1] != "confirmed":
+                    raise InvalidChangeError("Only a confirmed booking can be moved.")
+                if locked[2] <= datetime.now(UTC):
+                    raise InvalidChangeError("This booking has already started, so it can't be moved.")
+                service = from_row(Service, (locked[3], locked[4], locked[5], locked[6], locked[7]))
+                wait_for_days_off(connection, business.id)
+                release_expired_holds(connection, business.id)
+                found = self._bookings._days(
+                    connection, business, service, [day], exclude_reference=wanted, for_business=True
+                )
+                slot = next((s for d in found for s in d.slots if s.time == start and s.available), None)
+                if slot is None or slot.starts_at == locked[2]:
+                    raise InvalidSlotError("That time is not available.")
+                gap = timedelta(minutes=normalize_break(business.break_minutes))
+                connection.execute(
+                    "UPDATE bookings SET starts_at = %s, ends_at = %s, blocked_until = %s, "
+                    "move_count = move_count + 1, moved_at = now(), reminder_attempts = 0, reminder_early_attempts = 0 "
+                    "WHERE id = %s",
+                    (slot.starts_at, slot.ends_at, slot.ends_at + gap, locked[0]),
+                )
+        except (errors.ExclusionViolation, errors.DeadlockDetected):
+            # See BookingService.create_booking: a deadlock between overlapping requests means the time is taken.
+            raise SlotTakenError("That time has just been booked.") from None
+        if self._notifier is not None:
+            self._notifier.booking_event("moved", str(locked[0]), None)
+        return self.booking_by_reference(account, slug, wanted)
 
     def cancel_booking(self, account: str, slug: str, reference: str) -> tuple[Business, OwnerBooking]:
         """Cancel a booking on the business's behalf. No deadline applies; the customer is emailed.

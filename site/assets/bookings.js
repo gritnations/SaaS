@@ -1,7 +1,9 @@
-// Owner Bookings screen: bookings by day in two-week pages, searching all bookings, details and cancelling.
+// Owner Bookings screen: bookings by day in two-week pages, searching all bookings, details, cancelling, and adding
+// and moving bookings.
 // All text reaches the page through textContent.
 
 import { addDays, dateParts, el, fill, money, today } from "./gn.js";
+import { addBookingForm, mayAddBookings, moveStep } from "./add-booking.js";
 import { bookingChip, notice, owner, publicBusiness, startOwnerPage } from "./owner.js";
 
 const RANGE_DAYS = 14;
@@ -18,6 +20,7 @@ const data = {
   filter: "all",
   open: "",
   canCancel: true,
+  canAdd: false,
 };
 /** The search on screen. `asked` numbers each request, so that a slow answer cannot replace a newer one. */
 const search = { query: "", bookings: [], understood: [], more: false, open: "", asked: 0 };
@@ -52,6 +55,7 @@ function details(b) {
     ["Phone", b.customer_phone || "Not given"],
     ["Note", b.customer_note || "None"],
     ["Booked", when(b.created_at)],
+    ...(b.added_by ? [["Added by", b.added_by]] : []),
     ["Reference", b.reference],
   ];
   const box = el(
@@ -70,6 +74,18 @@ function details(b) {
     ),
   );
   const future = new Date(b.starts_at) > Date.now();
+  if (b.status === "confirmed" && future && data.canAdd) {
+    box.append(
+      ...moveStep(b, {
+        slug: data.slug,
+        zone: data.zone,
+        onDone: async (said) => {
+          notice("app-msg", said, true);
+          await Promise.all([load(), search.query ? runSearch(search.query) : null]);
+        },
+      }),
+    );
+  }
   if (b.status === "confirmed" && future && data.canCancel) {
     const message = el("p", { class: "small muted", role: "status" });
     const confirm = el("button", { type: "button", class: "btn small" }, "Yes, cancel it");
@@ -266,6 +282,32 @@ async function runSearch(typed) {
   showSearch();
 }
 
+/** Show the add booking form, building it the first time. */
+function openAdd() {
+  const panel = input("add-panel");
+  if (!panel.querySelector("form")) {
+    panel.append(
+      addBookingForm({
+        slug: data.slug,
+        currency: data.currency,
+        zone: data.zone,
+        onClose: () => {
+          panel.hidden = true;
+          input("add-open").hidden = false;
+          input("add-open").focus();
+        },
+        onDone: async (reference) => {
+          notice("app-msg", `Added ${reference}. The customer has been emailed.`, true);
+          await load();
+        },
+      }),
+    );
+  }
+  panel.hidden = false;
+  input("add-open").hidden = true;
+  input("add-service")?.focus();
+}
+
 /** Start the page. */
 async function start() {
   const page = await startOwnerPage("bookings");
@@ -278,6 +320,14 @@ async function start() {
     data.zone = pub.time_zone || data.zone;
   }
   data.start = today(data.zone);
+  data.canAdd = mayAddBookings(page);
+  if (data.canAdd) {
+    input("add-open").hidden = false;
+    input("add-open").addEventListener("click", openAdd);
+  } else {
+    input("add-panel").remove();
+    input("add-open").remove();
+  }
   input("prev").addEventListener("click", () => {
     data.start = addDays(data.start, -RANGE_DAYS);
     load();
@@ -307,6 +357,7 @@ async function start() {
     input("search-text").focus();
   });
   const fromLink = location.hash.slice(1);
+  if (fromLink === "add" && data.canAdd) openAdd();
   if (REFERENCE.test(fromLink)) {
     input("search-text").value = fromLink;
     runSearch(fromLink);

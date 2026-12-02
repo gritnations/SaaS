@@ -9,7 +9,10 @@ hours and days off; each switch opens exactly what it names; every owner operati
 (a list of every operation must be kept complete, or a test fails); removing staff, or a plan that no longer includes
 staff, stops access on the very next request; an address already linked to a business is refused, at inviting and
 again at accepting; at most two staff, counting open invitations; a staff cancel is recorded with the name, which
-stays readable after the person is removed; and the service code works as the limited database role.
+stays readable after the person is removed; a booking added by the owner or by staff allowed to ignores the notice
+period and booking window but not hours, days off, other bookings or the past, is free or paid at the venue, records
+who added it, emails the customer and tells the business who added it (not the owner, who did it); such staff may
+move a booking too; and the service code works as the limited database role.
 """
 
 import hashlib
@@ -41,7 +44,14 @@ from booking.owner import (
     SetupChanges,
 )
 from booking.payments import PaymentService
-from booking.service import BookingRequest, BookingService, NotFoundError
+from booking.service import (
+    BookingRequest,
+    BookingService,
+    InvalidSlotError,
+    NotFoundError,
+    PaymentUnavailableError,
+    SlotTakenError,
+)
 from booking.team import MAX_INVITATIONS_PER_DAY, MAX_RESENDS_PER_DAY, PermissionChanges, TeamService
 from mail import Message
 from postgres import Database, DatabaseSettings
@@ -277,6 +287,55 @@ def test_a_new_staff_member_starts_with_every_switch_off(shop: Shop) -> None:
     assert state.invitations == ()
 
 
+def phone_booking(day: date, start: str, **changes: Any) -> BookingRequest:
+    """Build a booking the business adds for a customer.
+
+    Args:
+        day: The local date.
+        start: The local start.
+        **changes: Fields to change.
+
+    Returns:
+        The request.
+    """
+    fields: dict[str, Any] = {
+        "service": "hour",
+        "date": day,
+        "time": start,
+        "name": "Phone Customer",
+        "email": "phone@example.com",
+        "phone": None,
+        "note": None,
+    }
+    return BookingRequest(**{**fields, **changes})
+
+
+def allowed_staff(shop: Shop) -> str:
+    """Add a staff member with the add bookings switch on.
+
+    Args:
+        shop: The shop.
+
+    Returns:
+        Their account.
+    """
+    account, member_id = join(shop)
+    shop.team.set_permissions(shop.owner, shop.slug, member_id, PermissionChanges(add_bookings=True))
+    return account
+
+
+def strict_rules(shop: Shop) -> None:
+    """Give the business a week of notice and a one-day booking window, so a customer could not book ``shop.day``.
+
+    Args:
+        shop: The shop.
+    """
+    with shop.database.connection() as connection:
+        connection.execute(
+            "UPDATE businesses SET notice_minutes = 10080, window_days = 1 WHERE slug = %s", (shop.slug,)
+        )
+
+
 def public_methods() -> set[str]:
     """List the public operations of the owner service, apart from those that start from an account alone."""
     return {n for n in dir(OwnerService) if not n.startswith("_")} - {"memberships", "create_business"}
@@ -316,6 +375,9 @@ def calls(shop: Shop) -> dict[str, Callable[[str], object]]:
         "update_reminder_settings": lambda a: o.update_reminder_settings(a, s, ReminderChanges(day_enabled=True)),
         "setup_state": lambda a: o.setup_state(a, s),
         "update_setup_state": lambda a: o.update_setup_state(a, s, SetupChanges(hidden=True)),
+        "open_times": lambda a: o.open_times(a, s, "hour", shop.day, 1),
+        "add_booking": lambda a: o.add_booking(a, s, phone_booking(shop.day, "14:00")),
+        "move_booking": lambda a: o.move_booking(a, s, shop.reference, shop.day, "15:00"),
     }
 
 
@@ -324,7 +386,7 @@ STAFF_VIEWS = {"bookings", "booking_by_reference", "search_bookings", "services"
 SWITCH_OPENS = {
     "manage_days_off": {"add_time_off", "remove_time_off"},
     "cancel_refund": {"cancel_booking"},
-    "add_bookings": set(),
+    "add_bookings": {"add_booking", "move_booking", "open_times"},
     "request_payment": set(),
 }
 
@@ -689,3 +751,135 @@ def test_two_accounts_racing_for_one_link_leave_exactly_one_staff_member(shop: S
         thread.join()
     assert sorted(results) == ["joined", "refused"]
     assert len(shop.team.team(shop.owner, shop.slug).staff) == 1
+
+
+def test_staff_allowed_to_add_bookings_ignore_notice_and_window_and_are_named(shop: Shop) -> None:
+    """A customer could not book that day; allowed staff can. The booking records them and the right emails go out."""
+    strict_rules(shop)
+    with pytest.raises(InvalidSlotError):
+        BookingService(shop.database).create_booking(
+            shop.slug, phone_booking(shop.day, "14:00", email="self@example.com")
+        )
+    account = allowed_staff(shop)
+    shop.mailer.sent.clear()
+    _, added = shop.owners.add_booking(account, shop.slug, phone_booking(shop.day, "14:00"))
+    assert (added.status, added.payment_status, added.added_by) == ("confirmed", "not_required", "Sam Staff")
+    with shop.database.connection() as connection:
+        row: Any = connection.execute(
+            "SELECT created_by::text, created_by_name FROM bookings WHERE reference = %s", (added.reference,)
+        ).fetchone()
+    assert row == (account, "Sam Staff")
+    told = {m.to: m for m in shop.mailer.sent}
+    assert "Booking confirmed" in told["phone@example.com"].subject
+    assert "Added by: Sam Staff" in told["desk@example.com"].text
+    assert "Added by" not in told["phone@example.com"].text
+
+
+def test_a_booking_the_owner_adds_emails_the_customer_only(shop: Shop) -> None:
+    """The owner needs no email about their own booking; the customer gets the usual confirmation."""
+    shop.mailer.sent.clear()
+    _, added = shop.owners.add_booking(shop.owner, shop.slug, phone_booking(shop.day, "14:00"))
+    assert added.added_by == "Olive Owner"
+    assert [m.to for m in shop.mailer.sent] == ["phone@example.com"]
+
+
+def test_a_booking_the_customer_made_shows_no_added_by(shop: Shop) -> None:
+    """The fixture booking was made by the customer."""
+    _, seen = shop.owners.booking_by_reference(shop.owner, shop.slug, shop.reference)
+    assert seen.added_by is None
+
+
+def test_open_times_ignore_notice_and_window_but_show_other_bookings(shop: Shop) -> None:
+    """Every session that day is offered to the business, except the one already booked."""
+    strict_rules(shop)
+    _, service, days = shop.owners.open_times(allowed_staff(shop), shop.slug, "hour", shop.day, 1)
+    assert service.slug == "hour"
+    taken = {slot.time for day in days for slot in day.slots if not slot.available}
+    offered = {slot.time for day in days for slot in day.slots if slot.available}
+    assert taken == {"10:00"}
+    assert {"08:00", "14:00", "19:00"} <= offered
+
+
+def test_added_bookings_keep_hours_days_off_other_bookings_and_the_past(shop: Shop) -> None:
+    """Outside opening hours, on a day off, over another booking or in the past is refused."""
+    account = allowed_staff(shop)
+    attempts = [
+        phone_booking(shop.day, "21:00"),
+        phone_booking(shop.day, "10:00"),
+        phone_booking(datetime.now(UTC).date() - timedelta(days=1), "10:00"),
+    ]
+    for request in attempts:
+        with pytest.raises((InvalidSlotError, SlotTakenError)):
+            shop.owners.add_booking(account, shop.slug, request)
+    off = shop.day + timedelta(days=1)
+    shop.owners.add_time_off(shop.owner, shop.slug, off, off, None)
+    with pytest.raises(InvalidSlotError):
+        shop.owners.add_booking(account, shop.slug, phone_booking(off, "12:00"))
+    with shop.database.connection() as connection:
+        count: Any = connection.execute(
+            "SELECT count(*) FROM bookings b JOIN businesses z ON z.id = b.business_id WHERE z.slug = %s",
+            (shop.slug,),
+        ).fetchone()
+    assert count[0] == 1
+
+
+def test_repeating_an_added_booking_with_its_key_makes_one_booking(shop: Shop) -> None:
+    """A double click with the same key returns the booking already made."""
+    request = phone_booking(shop.day, "14:00", idempotency_key="phone-key-12345")
+    _, first = shop.owners.add_booking(shop.owner, shop.slug, request)
+    _, again = shop.owners.add_booking(shop.owner, shop.slug, request)
+    assert first.reference == again.reference
+
+
+def test_a_paid_added_booking_is_paid_at_the_venue_only(shop: Shop) -> None:
+    """Online payment is refused; at the venue works; a business that takes no payment at the venue is refused."""
+    with shop.database.connection() as connection:
+        connection.execute(
+            "INSERT INTO services (business_id, slug, name, duration_minutes, price_minor) "
+            "VALUES (%s, 'paid', 'Paid', 60, 5000)",
+            (shop.ids[0],),
+        )
+    with pytest.raises(PaymentUnavailableError):
+        shop.owners.add_booking(shop.owner, shop.slug, phone_booking(shop.day, "14:00", service="paid", pay="online"))
+    _, added = shop.owners.add_booking(shop.owner, shop.slug, phone_booking(shop.day, "14:00", service="paid"))
+    assert (added.status, added.price_minor) == ("confirmed", 5000)
+    with shop.database.connection() as connection:
+        connection.execute("UPDATE businesses SET pay_at_venue = false WHERE slug = %s", (shop.slug,))
+    with pytest.raises(PaymentUnavailableError):
+        shop.owners.add_booking(shop.owner, shop.slug, phone_booking(shop.day, "16:00", service="paid", pay="venue"))
+
+
+def test_allowed_staff_may_move_a_booking_beyond_the_window(shop: Shop) -> None:
+    """The booking moves, the customer is told, and a taken, closed or unchanged time is refused."""
+    strict_rules(shop)
+    account = allowed_staff(shop)
+    shop.owners.add_booking(shop.owner, shop.slug, phone_booking(shop.day, "14:00"))
+    for start in ("14:00", "21:00", "10:00"):
+        with pytest.raises(InvalidSlotError):
+            shop.owners.move_booking(account, shop.slug, shop.reference, shop.day, start)
+    shop.mailer.sent.clear()
+    later = shop.day + timedelta(days=20)
+    _, moved = shop.owners.move_booking(account, shop.slug, shop.reference.lower(), later, "15:00")
+    assert moved.starts_at.date() == later
+    assert sorted(m.to for m in shop.mailer.sent if "moved" in m.subject.lower()) == [
+        "desk@example.com",
+        "pat@example.com",
+    ]
+
+
+def test_only_a_confirmed_booking_that_has_not_started_can_be_moved(shop: Shop) -> None:
+    """A cancelled booking, or one already started, stays where it is; an unknown reference is not found."""
+    shop.owners.cancel_booking(shop.owner, shop.slug, shop.reference)
+    with pytest.raises(InvalidChangeError):
+        shop.owners.move_booking(shop.owner, shop.slug, shop.reference, shop.day, "15:00")
+    _, added = shop.owners.add_booking(shop.owner, shop.slug, phone_booking(shop.day, "14:00"))
+    with shop.database.connection() as connection:
+        connection.execute(
+            "UPDATE bookings SET starts_at = now() - interval '1 hour', ends_at = now(), blocked_until = now() "
+            "WHERE reference = %s",
+            (added.reference,),
+        )
+    with pytest.raises(InvalidChangeError):
+        shop.owners.move_booking(shop.owner, shop.slug, added.reference, shop.day, "15:00")
+    with pytest.raises(NotFoundError):
+        shop.owners.move_booking(shop.owner, shop.slug, "AAAAAAAAAA", shop.day, "15:00")

@@ -1414,3 +1414,34 @@ body.app {
 .look-button details p {
   margin: 8px 0 0;
 }
+
+/* Adding and moving a booking */
+.add-form {
+  display: grid;
+  gap: 4px;
+}
+
+.add-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0 12px;
+}
+
+.add-form select,
+.confirm select {
+  min-height: 48px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.add-form select:focus,
+.confirm select:focus {
+  outline: none;
+  border-color: var(--select);
+  box-shadow: 0 0 0 3px var(--focus-glow);
+}
