@@ -260,7 +260,7 @@ Web/documentation tooling:
 
 Lock dependencies and keep dependency additions deliberate.
 
-GitHub Actions is the authoritative CI. The CircleCI configuration is duplicated legacy CI. ESLint, Prettier and Markdown linting are scoped to new and changed surfaces. They are not applied to the inherited `schedule-booking/` tree.
+GitHub Actions is the only CI. ESLint, Prettier and Markdown linting are scoped to new and changed surfaces. They are not applied to the inherited `schedule-booking/` tree.
 
 ### Verification doctrine
 
