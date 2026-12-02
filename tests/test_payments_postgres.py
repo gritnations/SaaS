@@ -139,6 +139,15 @@ class RecordingNotifier:
         """
         self.events.append((kind, booking_id, manage_token))
 
+    def payment_link(self, booking_id: str, checkout_url: str) -> None:
+        """Record a payment link email, with the link in the code's place.
+
+        Args:
+            booking_id: The booking.
+            checkout_url: The checkout link.
+        """
+        self.events.append(("payment_link", booking_id, checkout_url))
+
 
 @dataclass
 class World:

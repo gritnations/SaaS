@@ -20,6 +20,11 @@ one is reminded for its new time.
 
 Delivery is at most once: a run that stops after claiming and before sending leaves that booking unreminded. A
 booking cancelled in the moment between its claim and its send can still receive the reminder.
+
+Each run also releases the payment link holds that ran out unpaid (see ``booking.service.link_hold_until``): it marks
+them ``expired``, if they are not already, and claims them in the same statement, then tells each customer and its
+business once. The time itself is already free when the hold runs out, because every booking and move releases
+expired holds first; only the emails wait for the run. These emails are sent at most once and not tried again.
 """
 
 import logging
@@ -69,6 +74,17 @@ _CLAIM_EARLY = (
     ") RETURNING id::text, starts_at"
 )
 
+_CLAIM_RELEASED = (
+    "UPDATE bookings SET status = 'expired', link_released_at = now() "
+    "WHERE id IN ("
+    "SELECT id FROM bookings "
+    "WHERE payment_link_sent_at IS NOT NULL AND link_released_at IS NULL AND payment_status = 'awaiting' "
+    "AND (status = 'expired' OR (status = 'pending_payment' AND hold_expires_at <= now())) "
+    "ORDER BY hold_expires_at LIMIT %(limit)s FOR UPDATE SKIP LOCKED"
+    ") RETURNING id::text"
+)
+"""Release the payment link holds that ran out unpaid, and claim them so their emails are sent once."""
+
 _SENT: dict[ReminderKind, str] = {
     "reminder": "UPDATE bookings SET reminder_sent_at = now() WHERE id = %s AND reminder_starts_at = %s",
     "reminder_early": (
@@ -93,6 +109,7 @@ class RunResult(BaseModel):
         skipped: Reminders recorded as skipped because email is not configured.
         failed: Reminders that failed and will be tried again, up to the attempt limit.
         dropped: Bookings gone by the time of sending, which are not tried again.
+        released: Payment link holds released by this run, each told to its customer and business.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -102,6 +119,7 @@ class RunResult(BaseModel):
     skipped: int = 0
     failed: int = 0
     dropped: int = 0
+    released: int = 0
 
 
 class ReminderService:
@@ -118,7 +136,7 @@ class ReminderService:
         self._notifier = notifier
 
     def run(self) -> RunResult:
-        """Send the reminders that are due now, the 24-hour ones first.
+        """Send the reminders that are due now, the 24-hour ones first, then release unpaid payment link holds.
 
         Returns:
             Counts of what this run did.
@@ -150,6 +168,11 @@ class ReminderService:
                 self._update(_SENT[kind], "record", booking_id, starts_at)
             elif outcome == "failed":
                 self._update(_RELEASE[kind], "release", booking_id, starts_at)
+        with self._database.connection() as connection:
+            released = connection.execute(_CLAIM_RELEASED, {"limit": BATCH_SIZE}).fetchall()
+        result.released = len(released)
+        for (booking_id,) in released:
+            self._notifier.hold_released(booking_id)
         return result
 
     def _update(self, statement: str, purpose: str, booking_id: str, starts_at: datetime) -> None:

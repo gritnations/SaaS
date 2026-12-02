@@ -56,6 +56,8 @@ function details(b) {
     ["Note", b.customer_note || "None"],
     ["Booked", when(b.created_at)],
     ...(b.added_by ? [["Added by", b.added_by]] : []),
+    ...(b.hold_expires_at ? [["Held until", `${when(b.hold_expires_at)}, unless paid first`]] : []),
+    ...(b.payment_link_by ? [["Payment link sent by", b.payment_link_by]] : []),
     ["Reference", b.reference],
   ];
   const box = el(
@@ -296,8 +298,14 @@ function openAdd() {
           input("add-open").hidden = false;
           input("add-open").focus();
         },
-        onDone: async (reference) => {
-          notice("app-msg", `Added ${reference}. The customer has been emailed.`, true);
+        onDone: async (reference, link) => {
+          notice(
+            "app-msg",
+            link
+              ? `Added ${reference}. The customer has been emailed a payment link.`
+              : `Added ${reference}. The customer has been emailed.`,
+            true,
+          );
           await load();
         },
       }),

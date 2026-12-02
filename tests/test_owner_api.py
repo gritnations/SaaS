@@ -24,6 +24,7 @@ from booking.owner import (
     NewBusiness,
     OwnerBooking,
     OwnerServiceRecord,
+    PermissionDeniedError,
     ReminderChanges,
     ReminderSettings,
     SearchResult,
@@ -449,7 +450,7 @@ class FakeOwners:
             days: Number of days.
 
         Returns:
-            The business, the service and the day.
+            The business, with both ways of paying open to this person, the service and the day.
         """
         self._record("open_times", account, slug, service_slug, start, days)
         first = datetime(2026, 10, 20, 8, 0, tzinfo=UTC)
@@ -459,7 +460,7 @@ class FakeOwners:
             Slot(time="10:00", label="10:00 – 10:30 AM", starts_at=later, ends_at=later, available=False),
         ]
         return (
-            BUSINESS,
+            BUSINESS.model_copy(update={"payment_options": ("venue", "online")}),
             Service(id="service-id", slug=service_slug, name="Introductory call", duration_minutes=30, price_minor=0),
             [DayAvailability(date=start, slots=slots)],
         )
@@ -1046,12 +1047,64 @@ def test_a_malformed_idempotency_key_is_rejected() -> None:
     assert owners.calls == []
 
 
+def test_a_payment_link_is_asked_for_as_online_payment() -> None:
+    """Choosing a payment link reaches the service as ``pay`` ``online``; the person's permission is checked there."""
+    owners = FakeOwners()
+    response = signed_in(owners).post(
+        "/owner/businesses/example/bookings", headers=GOOD, json={**ADDED, "pay": "online"}
+    )
+    assert response.status_code == 201
+    assert owners.calls[0][1][2].pay == "online"
+
+
+def test_a_booking_waiting_for_its_payment_link_shows_the_hold_and_who_sent_it() -> None:
+    """The hold's end is given in the business's time zone, with the name of the person who sent the link."""
+    held = BOOKING.model_copy(
+        update={
+            "status": "pending_payment",
+            "payment_status": "awaiting",
+            "hold_expires_at": datetime(2026, 10, 19, 12, 5, tzinfo=UTC),
+            "payment_link_by": "Sample Staff",
+        }
+    )
+
+    class Holding(FakeOwners):
+        """Answers with a booking that waits for its payment link."""
+
+        def add_booking(self, account: str, slug: str, request: BookingRequest) -> tuple[Business, OwnerBooking]:
+            """Return the held booking.
+
+            Args:
+                account: The account.
+                slug: Business slug.
+                request: The booking.
+
+            Returns:
+                The business and the held booking.
+            """
+            return BUSINESS, held
+
+    response = signed_in(Holding()).post(
+        "/owner/businesses/example/bookings", headers=GOOD, json={**ADDED, "pay": "online"}
+    )
+    body = response.json()
+    assert (body["status"], body["payment_status"]) == ("pending_payment", "awaiting")
+    assert body["hold_expires_at"] == "2026-10-19T13:05:00+01:00"
+    assert body["payment_link_by"] == "Sample Staff"
+
+
 @pytest.mark.parametrize(
     ("outcome", "status"),
     [
         (InvalidSlotError("That time is not available."), 409),
         (SlotTakenError("That time has just been booked."), 409),
-        (PaymentUnavailableError("A booking you add can't be paid online yet. Choose pay at the venue."), 422),
+        (
+            PaymentUnavailableError(
+                "That appointment is too soon for a payment link. Choose pay at the venue instead."
+            ),
+            422,
+        ),
+        (PermissionDeniedError("You don't have permission to do that. Ask the owner of this business."), 403),
         (IdempotencyKeyReuseError("That key was used for a different booking."), 422),
     ],
 )
@@ -1086,6 +1139,7 @@ def test_open_times_list_each_session_without_internal_ids() -> None:
                 ],
             }
         ],
+        "pay_options": ["venue", "online"],
     }
     assert owners.calls == [("open_times", (ACCOUNT, "example", "intro", date(2026, 10, 20), 3))]
 

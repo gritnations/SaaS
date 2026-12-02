@@ -1427,6 +1427,17 @@ body.app {
   gap: 0 12px;
 }
 
+.add-pay {
+  margin: 4px 0 8px;
+  padding: 0;
+  border: 0;
+}
+
+.add-pay legend {
+  padding: 0;
+  font-weight: 600;
+}
+
 .add-form select,
 .confirm select {
   min-height: 48px;

@@ -1,6 +1,7 @@
 // Adding a booking for a customer (a phone or walk-in booking) and moving one, for the owner and for staff allowed
 // to. The API applies opening hours, breaks, days off and other bookings; the notice period and booking window do not
-// apply. All text reaches the page through textContent.
+// apply. A paid booking is paid at the venue, or through a payment link emailed to the customer when the API says this
+// person may send one. All text reaches the page through textContent.
 
 import { addDays, dateParts, el, fill, money, today } from "./gn.js";
 import { owner } from "./owner.js";
@@ -34,7 +35,7 @@ function reason(result, fallback) {
  * @param {string} service The service.
  * @param {string} day The local date.
  * @param {string} [skip] A start time not to offer, such as the booking's own.
- * @returns {Promise<number>} How many open sessions there are.
+ * @returns {Promise<string[]>} How a paid booking this person adds may be paid: "venue", "online" (a payment link).
  */
 async function loadTimes(select, slug, service, day, skip = "") {
   select.disabled = true;
@@ -44,15 +45,16 @@ async function loadTimes(select, slug, service, day, skip = "") {
   );
   if (result.status !== 200 || !result.data || !Array.isArray(result.data.days)) {
     fill(select, el("option", { value: "" }, "Times couldn't load"));
-    return 0;
+    return [];
   }
+  const pay = Array.isArray(result.data.pay_options) ? result.data.pay_options : [];
   const slots = result.data.days
     .filter((d) => d.date === day)
     .flatMap((d) => d.slots)
     .filter((s) => s.available && s.time !== skip);
   if (!slots.length) {
     fill(select, el("option", { value: "" }, "No open times this day"));
-    return 0;
+    return pay;
   }
   fill(
     select,
@@ -60,7 +62,7 @@ async function loadTimes(select, slug, service, day, skip = "") {
     ...slots.map((s) => el("option", { value: s.time }, s.label)),
   );
   select.disabled = false;
-  return slots.length;
+  return pay;
 }
 
 /**
@@ -75,8 +77,9 @@ function field(label, control) {
 
 /**
  * The form for adding a booking.
- * @param {{slug: string, currency: string, zone: string, onDone: (reference: string) => void, onClose: () => void}} options
- *   The business, and what to do after adding or closing.
+ * @param {{slug: string, currency: string, zone: string, onDone: (reference: string, link: boolean) => void,
+ *   onClose: () => void}} options The business, and what to do after adding (told whether a payment link was sent) or
+ *   closing.
  * @returns {HTMLElement} The form.
  */
 export function addBookingForm({ slug, currency, zone, onDone, onClose }) {
@@ -96,20 +99,44 @@ export function addBookingForm({ slug, currency, zone, onDone, onClose }) {
   const phone = el("input", { id: "add-phone", type: "tel", maxlength: "32", autocomplete: "off" });
   const note = el("textarea", { id: "add-note", maxlength: "1000" });
   const price = el("p", { class: "small muted", id: "add-price" });
+  const venue = el("input", { id: "add-pay-venue", type: "radio", name: "add-pay", value: "venue" });
+  const online = el("input", { id: "add-pay-online", type: "radio", name: "add-pay", value: "online" });
+  const choice = el(
+    "fieldset",
+    { class: "add-pay", hidden: true },
+    el("legend", { class: "small" }, "How will the customer pay?"),
+    el("label", { class: "check-row compact", for: venue.id }, venue, "At the venue"),
+    el("label", { class: "check-row compact", for: online.id }, online, "Send a payment link"),
+    el(
+      "p",
+      { class: "small muted" },
+      "A payment link is emailed to the customer. The time is held for 24 hours, or until the appointment if sooner. " +
+        "Once they pay, they get the usual confirmation.",
+    ),
+  );
   const message = el("p", { class: "small", role: "status" });
   const save = el("button", { type: "submit", class: "btn small" }, "Add booking");
   const close = el("button", { type: "button", class: "btn ghost small" }, "Close");
   const services = [];
 
   const chosen = () => services.find((s) => s.slug === service.value);
+  /** Show how a paid service can be paid, from what the API allows this person. */
+  const showPay = (offered, pay) => {
+    const both = Boolean(offered && offered.price_minor) && pay.includes("online");
+    choice.hidden = !both;
+    venue.parentElement.hidden = !pay.includes("venue");
+    if (both && !venue.checked && !online.checked) (pay.includes("venue") ? venue : online).checked = true;
+    if (!offered) price.textContent = "";
+    else if (!offered.price_minor) price.textContent = "Free.";
+    else
+      price.textContent = both
+        ? `${money(offered.price_minor, currency)}.`
+        : `${money(offered.price_minor, currency)}, paid at the venue.`;
+  };
   const refreshTimes = async () => {
     const offered = chosen();
-    price.textContent = offered
-      ? offered.price_minor
-        ? `${money(offered.price_minor, currency)}, paid at the venue.`
-        : "Free."
-      : "";
-    if (offered && day.value) await loadTimes(time, slug, offered.slug, day.value);
+    showPay(offered, []);
+    if (offered && day.value) showPay(offered, await loadTimes(time, slug, offered.slug, day.value));
   };
   service.addEventListener("change", refreshTimes);
   day.addEventListener("change", refreshTimes);
@@ -125,6 +152,7 @@ export function addBookingForm({ slug, currency, zone, onDone, onClose }) {
     ),
     el("div", { class: "add-grid" }, field("Service", service), field("Date", day), field("Time", time)),
     price,
+    choice,
     el(
       "div",
       { class: "add-grid" },
@@ -153,7 +181,8 @@ export function addBookingForm({ slug, currency, zone, onDone, onClose }) {
     };
     if (phone.value.trim()) body.phone = phone.value.trim();
     if (note.value.trim()) body.note = note.value.trim();
-    if (offered.price_minor) body.pay = "venue";
+    const link = Boolean(offered.price_minor) && !choice.hidden && online.checked;
+    if (offered.price_minor) body.pay = link ? "online" : "venue";
     // The button stays locked until the answer arrives, so a double click cannot send it twice. Even if it did, the
     // database refuses a second booking at the same time.
     save.disabled = true;
@@ -166,7 +195,7 @@ export function addBookingForm({ slug, currency, zone, onDone, onClose }) {
       form.reset();
       day.value = first;
       await refreshTimes();
-      onDone(result.data.reference);
+      onDone(result.data.reference, link);
       return;
     }
     message.textContent = reason(result, "The booking couldn't be added right now. Please try again.");
