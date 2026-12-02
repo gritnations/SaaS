@@ -21,7 +21,10 @@ Bookings added by the business:
     * The owner, or a staff member allowed to, may add a booking for a customer (:meth:`BookingService.create_booking`
       with ``added_by``). Opening hours, breaks, days off and other bookings apply; the notice period and the
       booking window do not, so a phone booking for later today or far ahead is possible. A time already past is
-      never offered. Such a booking is free or paid at the venue; online payment is not offered for it.
+      never offered. Such a booking is free, paid at the venue, or paid online through a payment link.
+    * A payment link is the online checkout sent to the customer by email. The booking is held until
+      :func:`link_hold_until`: 24 hours, or the appointment's start if that is sooner. An unpaid link hold is
+      released like any other hold, and ``booking.reminders`` tells the customer and the business once.
 
 Double-booking is prevented twice: the service checks availability, and the ``bookings_no_overlap``
 exclusion constraint refuses an overlapping row even when two requests race.
@@ -114,6 +117,13 @@ CHECKOUT_MINUTES = 31
 HOLD_MINUTES = CHECKOUT_MINUTES + 5
 """How long a paid booking holds its time: the checkout's life plus a margin, so that a payment made in
 the checkout's last minute still finds its time held."""
+
+LINK_CHECKOUT_LIMIT = timedelta(hours=24) - timedelta(minutes=1)
+"""How long a payment link's checkout stays open at most. The provider's maximum is 24 hours from the checkout's
+creation; the checkout is created just after this is measured, and a minute is kept for clock differences."""
+
+HOLD_MARGIN = timedelta(minutes=HOLD_MINUTES - CHECKOUT_MINUTES)
+"""How much longer a hold lasts than its checkout."""
 
 ADDED_DAYS_AHEAD = 366
 """How many days ahead, counting today, the business itself may add or move a booking to."""
@@ -317,6 +327,15 @@ class BookingNotifier(Protocol):
         """
         ...
 
+    def payment_link(self, booking_id: str, checkout_url: str) -> None:
+        """Email the customer the link to pay for a booking the business added, and record the attempt.
+
+        Args:
+            booking_id: The booking's internal identifier.
+            checkout_url: The checkout link. It is not stored, so it can only be sent now.
+        """
+        ...
+
 
 class BookingBackend(Protocol):
     """What the API needs from the booking service. Tests substitute a fake."""
@@ -410,6 +429,27 @@ def online_payments_allowed(plan: str, trial_ends_at: datetime | None, now: date
     if not ONLINE_PAYMENTS_NEED_PAID_PLAN:
         return True
     return plan in PAID_PLANS or (trial_ends_at is not None and trial_ends_at > now)
+
+
+def link_hold_until(now: datetime, starts_at: datetime) -> datetime | None:
+    """Decide how long a payment link holds a booking's time.
+
+    The checkout closes at the earlier of :data:`LINK_CHECKOUT_LIMIT` from now and :data:`HOLD_MARGIN` before the
+    start. The hold lasts :data:`HOLD_MARGIN` longer, so a payment made in the checkout's last minute still finds its
+    time held; it never lasts past the start.
+
+    Args:
+        now: The current instant.
+        starts_at: When the booking starts.
+
+    Returns:
+        When the hold runs out, or ``None`` when the start is too close for the provider's shortest checkout of
+        :data:`CHECKOUT_MINUTES`.
+    """
+    closes = min(now + LINK_CHECKOUT_LIMIT, starts_at - HOLD_MARGIN)
+    if closes < now + timedelta(minutes=CHECKOUT_MINUTES):
+        return None
+    return closes + HOLD_MARGIN
 
 
 def wait_for_days_off(connection: psycopg.Connection[Any], business_id: str) -> None:
@@ -775,8 +815,10 @@ class BookingService:
         committed; if that fails, the hold is released at once.
 
         A booking added by the business (``added_by``) is checked against opening hours, breaks, days off and other
-        bookings, but not the notice period or booking window. It is free or paid at the venue, and records who
-        added it. The permission check runs first, on the same connection as the insert.
+        bookings, but not the notice period or booking window. It is free, paid at the venue, or paid online through
+        a payment link (``pay`` is ``online``), and records who added it. The permission check runs first, on the
+        same connection as the insert. A payment link holds the time until :func:`link_hold_until`, and the link is
+        emailed to the customer once its checkout exists.
 
         Args:
             business_slug: The business's public identifier.
@@ -790,7 +832,7 @@ class BookingService:
         Raises:
             NotFoundError: If the business or service does not exist.
             PaymentUnavailableError: If the service has a price and the business cannot take an online
-                payment now.
+                payment now, or a payment link was asked for and the appointment is too soon for one.
             InvalidSlotError: If the date and time are not an available session.
             SlotTakenError: If another booking took the session first.
             IdempotencyKeyReuseError: If the idempotency key was used for a different request.
@@ -815,6 +857,7 @@ class BookingService:
                 else:
                     method = self._added_payment_method(business, service, request.pay)
                 paid = method == "online"
+                link = paid and who is not None
                 wait_for_days_off(connection, business.id)
                 release_expired_holds(connection, business.id)
                 days = self._days(connection, business, service, [request.date], for_business=who is not None)
@@ -829,6 +872,11 @@ class BookingService:
                         if earlier is not None:
                             return earlier
                     raise InvalidSlotError("That time is not available.")
+                hold_until = link_hold_until(self._clock(), slot.starts_at) if link else None
+                if link and hold_until is None:
+                    raise PaymentUnavailableError(
+                        "That appointment is too soon for a payment link. Choose pay at the venue instead."
+                    )
                 blocked_until = slot.ends_at + timedelta(minutes=normalize_break(business.break_minutes))
                 reference = new_reference()
                 token = None if paid else secrets.token_hex(MANAGE_TOKEN_BYTES)
@@ -836,9 +884,10 @@ class BookingService:
                     "INSERT INTO bookings (business_id, service_id, reference, status, starts_at, ends_at, "
                     "blocked_until, price_minor, customer_name, customer_email, customer_phone, customer_note, "
                     "manage_token_hash, payment_status, hold_expires_at, idempotency_key, request_hash, "
-                    "created_by, created_by_name) "
+                    "created_by, created_by_name, payment_link_sent_at, payment_link_by, payment_link_by_name) "
                     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-                    "CASE WHEN %s THEN now() + make_interval(mins => %s) END, %s, %s, %s, %s) "
+                    "CASE WHEN %s THEN COALESCE(%s::timestamptz, now() + make_interval(mins => %s)) END, "
+                    "%s, %s, %s, %s, CASE WHEN %s THEN now() END, %s, %s) "
                     "RETURNING id::text, hold_expires_at",
                     (
                         business.id,
@@ -856,11 +905,15 @@ class BookingService:
                         None if token is None else hash_token(token),
                         {"online": "awaiting", "venue": "at_venue"}.get(method, "not_required"),
                         paid,
+                        hold_until,
                         HOLD_MINUTES,
                         key,
                         fingerprint,
                         None if who is None else who[0],
                         None if who is None else who[1],
+                        link,
+                        who[0] if link and who is not None else None,
+                        who[1] if link and who is not None else None,
                     ),
                 ).fetchone()
         except (errors.ExclusionViolation, errors.DeadlockDetected, errors.UniqueViolation) as clash:
@@ -885,6 +938,8 @@ class BookingService:
                 reference=reference, service=service, slot=slot, manage_token=token, payment_status=status
             )
         checkout_url = self._start_checkout(business, service, reference, request.email, booking_id, hold_expires_at)
+        if link and self._notifier is not None:
+            self._notifier.payment_link(booking_id, checkout_url)
         return Confirmation(
             reference=reference,
             service=service,
@@ -893,6 +948,22 @@ class BookingService:
             checkout_url=checkout_url,
             payment_status="awaiting",
         )
+
+    def _release(self, booking_id: str) -> None:
+        """Release a hold whose checkout could not be created, so its time is free again at once.
+
+        It is also marked as released, so a payment link hold gets no release email: the person who sent it saw the
+        error.
+
+        Args:
+            booking_id: The hold's internal identifier.
+        """
+        with self._database.connection() as connection:
+            connection.execute(
+                "UPDATE bookings SET status = 'expired', link_released_at = now() "
+                "WHERE id = %s AND status = 'pending_payment'",
+                (booking_id,),
+            )
 
     def payment_options(self, business: Business) -> list[str]:
         """List how the business's customers can pay for a paid service now.
@@ -945,26 +1016,31 @@ class BookingService:
             raise PaymentUnavailableError("This service cannot be booked online yet.")
         return options[0]
 
-    @staticmethod
-    def _added_payment_method(business: Business, service: Service, wanted: str | None) -> str:
-        """Choose how a booking the business adds is paid: free, or at the venue.
+    def _added_payment_method(self, business: Business, service: Service, wanted: str | None) -> str:
+        """Choose how a booking the business adds is paid: free, at the venue, or online through a payment link.
+
+        Whether the person may send a payment link is checked by the caller's ``added_by``.
 
         Args:
             business: The business.
             service: The booked service.
-            wanted: The choice sent, or ``None``.
+            wanted: The choice sent: ``online`` for a payment link, ``venue``, or ``None`` for the venue.
 
         Returns:
-            ``free`` for a free service, else ``venue``.
+            ``free`` for a free service, else ``online`` or ``venue``.
 
         Raises:
-            PaymentUnavailableError: If online payment was asked for, or the service has a price and the business
-                does not take payment at the venue.
+            PaymentUnavailableError: If a payment link was asked for and the business cannot take an online payment
+                now, or the venue was meant and the business does not take payment there.
         """
         if service.price_minor == 0:
             return "free"
         if wanted == "online":
-            raise PaymentUnavailableError("A booking you add can't be paid online yet. Choose pay at the venue.")
+            if "online" not in self.payment_options(business):
+                raise PaymentUnavailableError(
+                    "This business can't take online payment right now, so a payment link can't be sent."
+                )
+            return "online"
         if not business.pay_at_venue:
             raise PaymentUnavailableError(
                 "This service has a price and the business doesn't take payment at the venue, so it can't be "
@@ -998,6 +1074,7 @@ class BookingService:
             PaymentUnavailableError: If the checkout could not be created. The hold is released.
         """
         if self._payments is None or self._links is None or business.payment_account_id is None:
+            self._release(booking_id)
             raise PaymentUnavailableError("Online payment is not available for this business yet.")
         back = self._links.booking(business.slug)
         order = CheckoutOrder(
@@ -1009,16 +1086,12 @@ class BookingService:
             customer_email=email,
             success_url=f"{back}#paid={reference}",
             cancel_url=f"{back}#unpaid={reference}",
-            expires_at=hold_expires_at - timedelta(minutes=HOLD_MINUTES - CHECKOUT_MINUTES),
+            expires_at=hold_expires_at - HOLD_MARGIN,
         )
         try:
             checkout = self._payments.start_checkout(order)
         except ProviderUnavailableError:
-            with self._database.connection() as connection:
-                connection.execute(
-                    "UPDATE bookings SET status = 'expired' WHERE id = %s AND status = 'pending_payment'",
-                    (booking_id,),
-                )
+            self._release(booking_id)
             raise PaymentUnavailableError("Online payment is unavailable right now. Please try again.") from None
         with self._database.connection() as connection:
             connection.execute("UPDATE bookings SET checkout_id = %s WHERE id = %s", (checkout.checkout_id, booking_id))

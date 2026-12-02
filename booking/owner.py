@@ -22,6 +22,7 @@ from psycopg import errors
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from booking.availability import normalize_break, time_to_minutes
+from booking.links import CustomerLinks
 from booking.refunds import refund_paid_booking
 from booking.search import read_query
 from booking.service import (
@@ -82,7 +83,7 @@ from contracts import (
     WindowDays,
     from_row,
 )
-from payments.base import BookingRefunds
+from payments.base import AccountPayments, BookingRefunds
 from postgres import Database
 
 MAX_DAYS_PER_REQUEST = 62
@@ -337,6 +338,8 @@ class OwnerBooking(BaseModel):
         added_by: The name of the owner or staff member who added the booking, or ``None`` when the customer
             booked it. ``(removed)`` follows the name of someone no longer on the team.
         cancelled_by_name: The name of the owner or staff member who cancelled it, or ``None``.
+        hold_expires_at: When an unpaid hold runs out, while the booking waits for its payment; else ``None``.
+        payment_link_by: The name of the owner or staff member who sent the customer a payment link, or ``None``.
     """
 
     model_config = STRICT
@@ -356,6 +359,8 @@ class OwnerBooking(BaseModel):
     payment_status: PaymentStatus = "not_required"
     added_by: Annotated[str, StringConstraints(max_length=120)] | None = None
     cancelled_by_name: Annotated[str, StringConstraints(max_length=120)] | None = None
+    hold_expires_at: AwareDatetime | None = None
+    payment_link_by: Annotated[str, StringConstraints(max_length=100)] | None = None
 
 
 class OwnerServiceRecord(BaseModel):
@@ -554,7 +559,8 @@ _BOOKING_COLUMNS = (
     "WHERE m.user_id = b.created_by AND m.business_id = b.business_id) THEN ' (removed)' ELSE '' END), "
     "(b.cancelled_by_name || CASE WHEN b.cancelled_by_user IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "
     "business_members m WHERE m.user_id = b.cancelled_by_user AND m.business_id = b.business_id) "
-    "THEN ' (removed)' ELSE '' END)"
+    "THEN ' (removed)' ELSE '' END), "
+    "CASE WHEN b.status = 'pending_payment' THEN b.hold_expires_at END, b.payment_link_by_name"
 )
 _SERVICE_COLUMNS = "slug, name, duration_minutes, price_minor, active, sort_order"
 _LISTED = (
@@ -710,6 +716,8 @@ class OwnerService:
         database: Database,
         notifier: BookingNotifier | None = None,
         refunds: Mapping[str, BookingRefunds] | None = None,
+        payments: AccountPayments | None = None,
+        site_url: str | CustomerLinks | None = None,
     ) -> None:
         """Create the service. Performs no I/O.
 
@@ -718,11 +726,13 @@ class OwnerService:
             notifier: Sends booking emails after an owner change is committed. ``None`` sends nothing.
             refunds: Refund adapters by gateway name, to give a paid booking's payment back when the business
                 cancels it. ``None`` means a paid booking cannot be cancelled here.
+            payments: The payment provider, for payment links on added bookings. ``None`` means no payment links.
+            site_url: Where a payment link's checkout returns to. ``None`` means no payment links.
         """
         self._database = database
         self._notifier = notifier
         self._refunds = refunds
-        self._bookings = BookingService(database, notifier=notifier)
+        self._bookings = BookingService(database, notifier=notifier, payments=payments, site_url=site_url)
 
     @staticmethod
     def _access(
@@ -1523,7 +1533,7 @@ class OwnerService:
     def open_times(
         self, account: str, slug: str, service_slug: str, start: date, days: int
     ) -> tuple[Business, Service, list[DayAvailability]]:
-        """List the sessions the business itself may book a customer into.
+        """List the sessions the business itself may book a customer into, and how this person may have one paid.
 
         Opening hours, breaks, days off and other bookings apply; the notice period and the booking window do not.
 
@@ -1535,7 +1545,9 @@ class OwnerService:
             days: Number of days, capped at the same limit as a customer's request.
 
         Returns:
-            The business, the service and each open day's sessions.
+            The business, with ``payment_options`` set to how a paid booking this person adds may be paid
+            (``venue``, and ``online`` for a payment link when the business takes online payment and the person may
+            send one), the service and each open day's sessions.
 
         Raises:
             NotFoundError: If the account is not on the team, or the business offers no such service.
@@ -1544,16 +1556,23 @@ class OwnerService:
         count = min(max(days, 1), MAX_DAYS_PER_REQUEST)
         dates = [start + timedelta(days=offset) for offset in range(count)]
         with self._database.connection() as connection:
-            business = self._member_business(connection, account, slug, "add_bookings")
+            actor = self._access(connection, account, slug, "add_bookings")[1]
+            business = BookingService._business(connection, slug)
             service = BookingService._service(connection, business, service_slug)
             found = self._bookings._days(connection, business, service, dates, for_business=True)
-        return business, service, found
+        options = []
+        if business.pay_at_venue:
+            options.append("venue")
+        if actor.permissions.request_payment and "online" in self._bookings.payment_options(business):
+            options.append("online")
+        return business.model_copy(update={"payment_options": tuple(options)}), service, found
 
     def add_booking(self, account: str, slug: str, request: BookingRequest) -> tuple[Business, OwnerBooking]:
         """Add a booking for a customer, as a phone or walk-in booking. The customer gets the usual emails.
 
         See :meth:`booking.service.BookingService.create_booking` with ``added_by``: the notice period and booking
-        window do not apply, and the booking is free or paid at the venue. It records who added it.
+        window do not apply, and the booking is free, paid at the venue, or paid through a payment link emailed to
+        the customer (``pay`` is ``online``). It records who added it, and who sent the link.
 
         Args:
             account: The verified account identifier.
@@ -1565,17 +1584,20 @@ class OwnerService:
 
         Raises:
             NotFoundError: If the account is not on the team, or the business offers no such service.
-            PermissionDeniedError: If a staff member has not been allowed to add bookings.
-            booking.service.PaymentUnavailableError: If online payment was asked for, or a paid service cannot be
-                paid at the venue.
+            PermissionDeniedError: If a staff member has not been allowed to add bookings, or to send a payment link
+                when one was asked for.
+            booking.service.PaymentUnavailableError: If a payment link was asked for and the business cannot take
+                online payment or the appointment is too soon, or a paid service cannot be paid at the venue.
             booking.service.InvalidSlotError: If the time is not an open session.
             booking.service.SlotTakenError: If another booking took the time first.
             booking.service.IdempotencyKeyReuseError: If the key was used for a different request.
         """
 
         def check(connection: psycopg.Connection[Any]) -> tuple[str, str]:
-            """Check the person may add bookings, on the booking's own connection, and name them."""
+            """Check the person may add bookings, and send a payment link if asked, on the booking's own connection."""
             actor = self._access(connection, account, slug, "add_bookings")[1]
+            if request.pay == "online" and not actor.permissions.request_payment:
+                raise PermissionDeniedError("You don't have permission to do that. Ask the owner of this business.")
             return actor.user_id, actor.name
 
         made = self._bookings.create_booking(slug, request, added_by=check)

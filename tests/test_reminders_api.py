@@ -121,7 +121,15 @@ def test_the_right_token_runs_the_reminders() -> None:
     fake = FakeReminders()
     response = client(fake, REMINDERS_TOKEN=TOKEN).post(PATH, headers={"Authorization": f"Bearer {TOKEN}"})
     assert response.status_code == 200
-    assert response.json() == {"claimed": 2, "sent": 1, "skipped": 0, "failed": 1, "dropped": 0, "trials": None}
+    assert response.json() == {
+        "claimed": 2,
+        "sent": 1,
+        "skipped": 0,
+        "failed": 1,
+        "dropped": 0,
+        "released": 0,
+        "trials": None,
+    }
     assert fake.runs == 1
 
 

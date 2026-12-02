@@ -832,7 +832,7 @@ def test_repeating_an_added_booking_with_its_key_makes_one_booking(shop: Shop) -
 
 
 def test_a_paid_added_booking_is_paid_at_the_venue_only(shop: Shop) -> None:
-    """Online payment is refused; at the venue works; a business that takes no payment at the venue is refused."""
+    """Without online payment set up a link is refused; at the venue works; no payment at the venue is refused."""
     with shop.database.connection() as connection:
         connection.execute(
             "INSERT INTO services (business_id, slug, name, duration_minutes, price_minor) "

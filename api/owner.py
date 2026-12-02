@@ -406,7 +406,8 @@ T = TypeVar("T")
 class AddBookingBody(BookingBody):
     """A booking the business adds for a customer: the customer booking body, with the email required as there.
 
-    ``pay`` may be ``venue`` or left out; online payment for an added booking is not offered yet.
+    For a paid service, ``pay`` is ``venue`` (or left out) for payment at the venue, or ``online`` to email the
+    customer a payment link. The open-times answer lists which of these the person may choose.
     """
 
 
@@ -433,6 +434,7 @@ class OpenTimesOut(BaseModel):
         price_minor: Price in minor units.
         time_zone: IANA time zone that dates and times are in.
         days: Open days, with their sessions.
+        pay_options: How a paid booking this person adds may be paid: ``venue``, and ``online`` for a payment link.
     """
 
     service: str
@@ -440,6 +442,7 @@ class OpenTimesOut(BaseModel):
     price_minor: int
     time_zone: str
     days: list[DayOut]
+    pay_options: list[str] = []
 
 
 ServiceSlug = Annotated[str, Path(pattern=SERVICE_SLUG_PATTERN)]
@@ -589,6 +592,8 @@ class OwnerBookingOut(BaseModel):
         payment_status: ``not_required``, ``awaiting``, ``paid`` or ``refunded``.
         added_by: The owner or staff member who added it, or ``None`` when the customer booked it.
         cancelled_by_name: The owner or staff member who cancelled it, or ``None``.
+        hold_expires_at: While it waits for its payment, when the unpaid hold runs out, ISO 8601; else ``None``.
+        payment_link_by: The owner or staff member who sent the customer a payment link, or ``None``.
     """
 
     reference: str
@@ -609,6 +614,8 @@ class OwnerBookingOut(BaseModel):
     payment_status: str = "not_required"
     added_by: str | None = None
     cancelled_by_name: str | None = None
+    hold_expires_at: str | None = None
+    payment_link_by: str | None = None
 
 
 class BookingsOut(BaseModel):
@@ -1195,6 +1202,8 @@ def _booking_out(business: Business, booking: OwnerBooking) -> OwnerBookingOut:
         payment_status=booking.payment_status,
         added_by=booking.added_by,
         cancelled_by_name=booking.cancelled_by_name,
+        hold_expires_at=booking.hold_expires_at.astimezone(zone).isoformat() if booking.hold_expires_at else None,
+        payment_link_by=booking.payment_link_by,
     )
 
 
@@ -1900,13 +1909,15 @@ def build_router(
             price_minor=offered.price_minor,
             time_zone=found.time_zone,
             days=[DayOut(date=day.date, slots=[_slot_out(slot) for slot in day.slots]) for day in open_days],
+            pay_options=list(found.payment_options),
         )
 
     @router.post("/businesses/{business}/bookings", response_model=OwnerBookingOut, status_code=201)
     def add_booking(
         who: Account, business: Slug, body: AddBookingBody, idempotency_key: IdempotencyKey = None
     ) -> OwnerBookingOut:
-        """Add a booking for a customer. The customer gets the usual confirmation email.
+        """Add a booking for a customer. The customer gets the usual confirmation email, or for a payment link
+        (``pay`` is ``online``) an email with the link, and the confirmation once they pay.
 
         With an ``Idempotency-Key`` header, a repeat of the same request returns the booking already made.
 

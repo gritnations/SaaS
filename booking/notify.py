@@ -11,6 +11,10 @@ Who receives what:
     * ``trial_started``, ``trial_ending`` and ``trial_ended``: the business's owner, sent by ``booking.trials``.
     * ``reminder`` and ``reminder_early``: the customer only; the first about 24 hours before, sent by ``booking.reminders``. It has no manage
       link, because only the link's hash is stored; it points to the link in the confirmation email.
+    * ``payment_link``: the customer, for a paid booking the business added and asked them to pay online. It
+      carries the checkout link, which is not stored, so it is sent once, when the checkout is created.
+    * ``hold_released``: the customer and the business, when a payment link was not paid in time and the booking's
+      time was released. Sent by ``booking.reminders``.
 
 Every value that came from a person is HTML-escaped before it is placed in an HTML body. The log holds no
 message body and no address.
@@ -191,6 +195,8 @@ class Context(BaseModel):
         added_by_name: The name of the owner or staff member who added the booking, or ``None`` when the customer
             booked it.
         added_by_owner: The booking was added by the business's owner, who needs no email about it.
+        hold_expires_at: When the booking's unpaid hold runs out, or ``None``.
+        payment_link_by: The name of the owner or staff member who sent a payment link, or ``None``.
     """
 
     model_config = STRICT
@@ -219,6 +225,8 @@ class Context(BaseModel):
     cancelled_by_name: Annotated[str, StringConstraints(max_length=100)] | None = None
     added_by_name: Annotated[str, StringConstraints(max_length=100)] | None = None
     added_by_owner: bool = False
+    hold_expires_at: AwareDatetime | None = None
+    payment_link_by: Annotated[str, StringConstraints(max_length=100)] | None = None
 
 
 def manage_url(site_url: str, slug: str, reference: str, token: str) -> str:
@@ -234,6 +242,19 @@ def manage_url(site_url: str, slug: str, reference: str, token: str) -> str:
         The link.
     """
     return f"{site_url}/#manage={slug}.{reference}.{token}"
+
+
+def money_text(context: Context) -> str:
+    """Show the booking's price with its currency.
+
+    Args:
+        context: The event.
+
+    Returns:
+        Text such as ``£40.00``.
+    """
+    symbol = {"GBP": "£", "EUR": "€", "USD": "$"}.get(context.currency, context.currency + " ")
+    return f"{symbol}{context.price_minor / 100:.2f}"
 
 
 def payment_row(context: Context) -> tuple[str, str] | None:
@@ -554,6 +575,98 @@ def reminder_message(context: Context) -> Message:
     )
 
 
+def payment_link_message(context: Context, checkout_url: str) -> Message:
+    """Build the customer's email asking them to pay for a booking the business added.
+
+    Args:
+        context: The booking, while it waits for its payment.
+        checkout_url: The checkout link.
+
+    Returns:
+        The message.
+    """
+    rows = [
+        ("Service", context.service_name),
+        ("When", when_text(context)),
+        ("Reference", context.reference),
+        ("To pay", money_text(context)),
+    ]
+    if context.hold_expires_at is not None:
+        zone = ZoneInfo(context.time_zone)
+        until = context.hold_expires_at.astimezone(zone)
+        rows.append(("Pay by", f"{until:%a} {until.day} {until:%b %Y}, {until:%H:%M}"))
+    title = "Pay to confirm your booking"
+    intro = (
+        f"Hello {context.customer_name}, {context.business_name} has booked this for you. "
+        "Your time is held until you pay, then you'll get a confirmation email."
+    )
+    link = ("Pay now", checkout_url)
+    footer = (
+        "If it isn't paid by then, the time is released. "
+        f"Questions? Reply to this email to reach {context.business_name}."
+    )
+    return Message(
+        to=context.customer_email,
+        subject=subject_line(f"Pay to confirm: {context.service_name} with {context.business_name}"),
+        html=_page(title, intro, rows, link, footer),
+        text=_text(title, intro, rows, link, footer),
+        reply_to=context.contact_email,
+    )
+
+
+def released_messages(context: Context) -> list[tuple[str, Message]]:
+    """Build the emails sent when a payment link was not paid in time and the booking's time was released.
+
+    Args:
+        context: The booking.
+
+    Returns:
+        ``(role, message)`` for the customer, and for the business when it has a contact email.
+    """
+    rows = [("Service", context.service_name), ("When", when_text(context)), ("Reference", context.reference)]
+    title = "Your booking was not confirmed"
+    intro = (
+        f"Hello {context.customer_name}, the payment for your booking with {context.business_name} wasn't made in "
+        "time, so the time has been released."
+    )
+    footer = f"To book again, reply to this email to reach {context.business_name}."
+    found = [
+        (
+            "customer",
+            Message(
+                to=context.customer_email,
+                subject=subject_line(f"Booking not confirmed: {context.service_name} with {context.business_name}"),
+                html=_page(title, intro, rows, None, footer),
+                text=_text(title, intro, rows, None, footer),
+                reply_to=context.contact_email,
+            ),
+        )
+    ]
+    if context.contact_email:
+        details = rows + [
+            ("Customer", context.customer_name),
+            ("Email", context.customer_email),
+            ("Phone", context.customer_phone or "-"),
+            ("Link sent by", context.payment_link_by or "-"),
+        ]
+        heading = f"Payment link not paid: {context.customer_name}"
+        lead = "The payment link wasn't paid in time, so this time is free again. The customer has been told."
+        closing = "Reply to this email to contact the customer."
+        found.append(
+            (
+                "owner",
+                Message(
+                    to=context.contact_email,
+                    subject=subject_line(f"Payment link not paid: {context.service_name}, {when_text(context)}"),
+                    html=_page(heading, lead, details, None, closing),
+                    text=_text(heading, lead, details, None, closing),
+                    reply_to=context.customer_email,
+                ),
+            )
+        )
+    return found
+
+
 def owner_message(context: Context) -> Message | None:
     """Build the business's email for an event, or ``None`` when none is due.
 
@@ -626,7 +739,7 @@ _CONTEXT_QUERY = (
     "b.starts_at, b.ends_at, b.customer_name, b.customer_email, b.customer_phone, b.customer_note, b.cancelled_by, "
     "b.move_count, b.payment_status, b.price_minor, z.currency, z.reminder_note, b.cancelled_by_name, "
     "b.created_by_name, EXISTS (SELECT 1 FROM business_members m WHERE m.business_id = b.business_id "
-    "AND m.user_id = b.created_by AND m.role = 'owner') "
+    "AND m.user_id = b.created_by AND m.role = 'owner'), b.hold_expires_at, b.payment_link_by_name "
     "FROM bookings b JOIN businesses z ON z.id = b.business_id JOIN services s ON s.id = b.service_id "
     "WHERE b.id = %s"
 )
@@ -697,6 +810,8 @@ class Notifier:
             cancelled_by_name=row[20],
             added_by_name=row[21],
             added_by_owner=bool(row[22]),
+            hold_expires_at=row[23],
+            payment_link_by=row[24],
         )
         return str(row[0]), context
 
@@ -767,6 +882,75 @@ class Notifier:
                 self._record(business_id, booking_id, kind, role, "failed", "", type(exc).__name__)
                 continue
             self._record(business_id, booking_id, kind, role, "sent", provider_id, "")
+
+    def _deliver(self, business_id: str, booking_id: str, kind: str, role: str, message: Message) -> ReminderOutcome:
+        """Send one message about a booking and record the attempt. Never raises.
+
+        Args:
+            business_id: The business.
+            booking_id: The booking.
+            kind: The email's kind, a value of ``email_log.kind``.
+            role: ``customer`` or ``owner``.
+            message: The email.
+
+        Returns:
+            ``sent``, ``skipped`` when email is not configured, or ``failed``.
+        """
+        if self._mailer is None:
+            self._record(business_id, booking_id, kind, role, "skipped", "", "email not configured")
+            return "skipped"
+        try:
+            provider_id = self._mailer.send(message)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("%s email to %s failed (%s)", kind, role, type(exc).__name__)
+            reason = str(exc) if isinstance(exc, MailError) else type(exc).__name__
+            self._record(business_id, booking_id, kind, role, "failed", "", reason)
+            return "failed"
+        self._record(business_id, booking_id, kind, role, "sent", provider_id, "")
+        return "sent"
+
+    def payment_link(self, booking_id: str, checkout_url: str) -> None:
+        """Email the customer the link to pay for a booking the business added, and record the attempt. Never raises.
+
+        Args:
+            booking_id: The booking.
+            checkout_url: The checkout link. It is not stored, so it can only be sent now.
+        """
+        try:
+            loaded = self._context("confirmed", booking_id, None)
+            if loaded is None:
+                return
+            business_id, context = loaded
+            message = payment_link_message(context, checkout_url)
+        except Exception as exc:  # noqa: BLE001 (a failed email must never undo the booking)
+            LOGGER.warning("payment link email not built (%s)", type(exc).__name__)
+            return
+        self._deliver(business_id, booking_id, "payment_link", "customer", message)
+
+    def hold_released(self, booking_id: str) -> ReminderOutcome:
+        """Tell the customer and the business that an unpaid payment link's hold was released. Never raises.
+
+        Args:
+            booking_id: The booking.
+
+        Returns:
+            The customer email's outcome: ``sent``, ``skipped`` or ``failed``; or ``dropped`` when the booking is gone.
+        """
+        try:
+            loaded = self._context("cancelled", booking_id, None)
+            if loaded is None:
+                return "dropped"
+            business_id, context = loaded
+            messages = released_messages(context)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("hold released email not built (%s)", type(exc).__name__)
+            return "failed"
+        outcome: ReminderOutcome = "failed"
+        for role, message in messages:
+            result = self._deliver(business_id, booking_id, "hold_released", role, message)
+            if role == "customer":
+                outcome = result
+        return outcome
 
     def reminder(self, booking_id: str, kind: ReminderKind = "reminder") -> ReminderOutcome:
         """Send one booking's reminder to its customer and record the attempt. Never raises.

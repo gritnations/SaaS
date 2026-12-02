@@ -10,9 +10,10 @@ Routes:
     * ``/businesses/{business}/...``: public booking routes, defined in ``api.booking``.
     * ``/owner/...``: signed-in owner routes, defined in ``api.owner``.
     * ``/businesses/{business}/bookings/{reference}/...``: manage-link routes, defined in ``api.manage``.
-    * ``POST /internal/reminders/run``: sends the reminder and trial emails that are due. Called by a clock outside the
-      API with ``Authorization: Bearer <REMINDERS_TOKEN>``. It answers 404 and does nothing when that token is
-      not set. Like ``/metrics``, it is still listed in the development OpenAPI document.
+    * ``POST /internal/reminders/run``: sends the reminder and trial emails that are due, and releases unpaid payment
+      links, telling the customer and the business. Called by a clock outside the API with
+      ``Authorization: Bearer <REMINDERS_TOKEN>``. It answers 404 and does nothing when that token is not set. Like
+      ``/metrics``, it is still listed in the development OpenAPI document.
 
 This module contains no SQL, no payment-provider implementation and no business logic. It delegates to
 ``postgres`` for the database, to ``payments`` for providers and to ``booking`` for bookings.
@@ -381,7 +382,7 @@ def create_api(
         if billing is None and stripe_provider is not None and stripe_provider.bills_plans and site_url is not None:
             billing = BillingService(probe, stripe_provider, site_url)
         if owners is None:
-            owners = OwnerService(probe, notifier=notifier, refunds=refunds)
+            owners = OwnerService(probe, notifier=notifier, refunds=refunds, payments=stripe_provider, site_url=links)
         if manage is None:
             manage = ManageService(probe, notifier=notifier, refunds=refunds)
         if reminders is None:
@@ -520,7 +521,7 @@ def create_api(
 
     @api.post("/internal/reminders/run", response_model=ReminderRunOut)
     def run_reminders(authorization: Annotated[str | None, Header()] = None) -> ReminderRunOut:
-        """Send the reminder emails that are due, then the trial emails.
+        """Send the reminder emails that are due, release unpaid payment links, then send the trial emails.
 
         Args:
             authorization: The ``Authorization`` request header, if any.
