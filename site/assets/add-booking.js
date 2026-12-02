@@ -217,7 +217,7 @@ export function moveStep(b, { slug, zone, onDone }) {
   const confirm = el("button", { type: "button", class: "btn small" }, "Move it");
   const keep = el("button", { type: "button", class: "btn ghost small" }, "Keep it");
   const message = el("p", { class: "small", role: "status" });
-  const refresh = () => loadTimes(time, slug, b.service_slug, day.value, day.value === b.date ? b.time : "");
+  const refresh = () => loadTimes(time, slug, b.service, day.value, day.value === b.date ? b.time : "");
   const step = el(
     "div",
     { class: "confirm", hidden: true },
