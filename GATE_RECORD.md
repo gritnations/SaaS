@@ -231,4 +231,4 @@ Read from the repository settings on 2026-12-02:
 
 ### Administrator bypass
 
-The bypass is kept on purpose. Pull requests may be merged by an administrator without an approving review recorded on GitHub; the COO merges on the CEO's behalf. This decision was made by the COO on the CEO's behalf and is not yet confirmed.
+The bypass is kept for now: the COO decided this on the CEO's behalf, and the CEO has not yet confirmed it. Until then, pull requests may be merged by an administrator without an approving review recorded on GitHub; the COO merges on the CEO's behalf.
