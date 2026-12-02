@@ -1,20 +1,11 @@
 // Join a team: someone opens the link in an invitation email. They see which business invited them, make a password
 // (or sign in) and join. The link's secret is read from the part of the address after "#", which a browser never
-// sends to a server, and is taken out of the address at once. All text reaches the page through textContent.
+// sends to a server, and is taken out of the address at once. It is kept only in memory, never in browser storage:
+// going to the sign-in page carries it after "#join=". All text reaches the page through textContent.
 
-import {
-  DASHBOARD,
-  INVITE_KEY,
-  NOT_CONFIGURED,
-  auth,
-  passwordToggle,
-  pendingInvite,
-  say,
-  setError,
-  startOwnerSession,
-} from "./auth.js";
+import { DASHBOARD, NOT_CONFIGURED, auth, passwordToggle, say, setError, startOwnerSession } from "./auth.js";
 import { API_URL } from "./config.js";
-import { owner, readSession, saveSession, signOut, useSession } from "./owner.js";
+import { owner, readSession, saveSession, useSession } from "./owner.js";
 import { secretFrom } from "./team-model.js";
 
 const input = (id) => document.getElementById(id);
@@ -31,25 +22,14 @@ function show(name) {
   if (heading) heading.focus();
 }
 
-/**
- * Keep the secret in this tab while the person signs in or makes an account, then take it out of the address.
- * @param {string} value The secret.
- */
-function keep(value) {
-  try {
-    sessionStorage.setItem(INVITE_KEY, value);
-  } catch {
-    // Storage unavailable: the secret stays in the address until they continue.
-  }
+/** Forget the secret once it has been used or handed on. */
+function forget() {
+  secret = "";
 }
 
-/** Forget the secret once it has been used. */
-function forget() {
-  try {
-    sessionStorage.removeItem(INVITE_KEY);
-  } catch {
-    // Nothing to forget.
-  }
+/** Go to the sign-in page, carrying the secret after "#" so it comes back here afterwards. */
+function toSignInWithSecret() {
+  location.assign(`/signin/#join=${secret}`);
 }
 
 /**
@@ -144,12 +124,13 @@ async function createAccount(event) {
     return;
   }
   if (result.status === 200 && result.data.access_token) {
-    startOwnerSession(result.data, invited.email);
+    startOwnerSession(result.data, invited.email, secret);
     return;
   }
   if (result.status === 200) {
     input("password").value = "";
     input("done-email").textContent = invited.email;
+    forget();
     show("done");
     return;
   }
@@ -163,13 +144,15 @@ async function createAccount(event) {
 
 /** Start the page. */
 async function start() {
-  secret = secretFrom(location.hash) || secretFrom(pendingInvite());
+  secret = secretFrom(location.hash);
   history.replaceState(null, "", location.pathname);
   if (!secret) {
+    // The page keeps no copy of the link, so a refresh or a bare visit lands here.
+    input("invalid-text").textContent =
+      "Open the link in your invitation email again. For your security, this page doesn't keep a copy of it.";
     show("invalid");
     return;
   }
-  keep(secret);
   const found = await preview();
   if (!found) {
     forget();
@@ -183,11 +166,13 @@ async function start() {
   input("invited-email").textContent = found.email;
   passwordToggle("pw-toggle", "password");
   input("join-form").addEventListener("submit", createAccount);
-  input("have-account").addEventListener("click", () => location.assign("/signin/"));
+  input("have-account").addEventListener("click", toSignInWithSecret);
   input("join-btn").addEventListener("click", join);
   input("switch-btn").addEventListener("click", async () => {
-    keep(secret);
-    await signOut();
+    const current = readSession();
+    if (current) await auth("/logout", {}, { token: current.access });
+    saveSession(null);
+    toSignInWithSecret();
   });
   const session = readSession() && useSession();
   if (!session) {
