@@ -343,6 +343,30 @@ body.app {
   color: var(--navy);
 }
 
+/* The Team screen: one card for each staff member or invitation. */
+
+.team-card {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.team-card + .team-card {
+  margin-top: 12px;
+}
+
+.team-card h3,
+.team-card p {
+  margin: 0;
+}
+
+.team-card .check-row {
+  align-items: flex-start;
+}
+
 /* Bookings and side column */
 
 .grid {
@@ -355,6 +379,10 @@ body.app {
 @media (min-width: 1100px) {
   .grid {
     grid-template-columns: minmax(0, 1fr) 320px;
+  }
+
+  .grid.staff {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

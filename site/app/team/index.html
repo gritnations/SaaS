@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https://*.supabase.co https://*.gritnations.co.uk; base-uri 'none'; form-action 'none'"
+    />
+    <title>Team</title>
+    <link rel="stylesheet" href="/assets/gn.css" />
+    <link rel="stylesheet" href="/assets/app.css" />
+    <script type="module" src="/assets/team.js"></script>
+  </head>
+  <body class="app">
+    <aside class="side" id="side" aria-label="Main menu"></aside>
+    <main class="main">
+      <header class="head">
+        <div>
+          <span class="muted small" id="head-sub">Who helps run your bookings</span>
+          <h1 id="head-title">Team</h1>
+        </div>
+      </header>
+      <p class="notice warn" id="app-msg" role="alert" hidden></p>
+
+      <section class="panel" id="plan-note" aria-labelledby="plan-note-h" hidden>
+        <h2 id="plan-note-h">Staff accounts are part of the Pro plan</h2>
+        <p class="small muted">
+          Staff can look after bookings for you, with only what you switch on. Choose Pro, or start a Pro trial, to add
+          them.
+        </p>
+        <a class="btn small" href="/app/plan/">See plans</a>
+      </section>
+
+      <section class="panel" id="invite-panel" aria-labelledby="invite-h">
+        <h2 id="invite-h">Invite someone</h2>
+        <p class="small muted" id="places">
+          We email them a link. They make a password and join. Everything starts off: you choose what they may do.
+        </p>
+        <form class="svc-form" id="invite-form" novalidate>
+          <label class="field" for="invite-name"
+            >Their name <input id="invite-name" type="text" maxlength="100" autocomplete="off" required
+          /></label>
+          <label class="field" for="invite-email"
+            >Their email <input id="invite-email" type="email" maxlength="254" autocomplete="off" required
+          /></label>
+          <button class="btn small" type="submit" id="invite-send">Send invitation</button>
+        </form>
+        <p class="notice" id="invite-msg" role="status" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="staff-h">
+        <h2 id="staff-h">Staff</h2>
+        <div id="staff-list"><p class="loading">Loading your team…</p></div>
+        <p class="notice" id="staff-msg" role="status" hidden></p>
+      </section>
+
+      <section class="panel" id="invitations-panel" aria-labelledby="open-h" hidden>
+        <h2 id="open-h">Invitations</h2>
+        <div id="invite-list"></div>
+        <p class="notice" id="open-msg" role="status" hidden></p>
+      </section>
+    </main>
+    <nav class="bottom-nav" id="bottom" aria-label="Main menu"></nav>
+  </body>
+</html>

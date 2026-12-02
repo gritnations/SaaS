@@ -3,6 +3,10 @@
 // All text reaches the page through textContent.
 
 import { EMAIL, NOT_CONFIGURED, auth, passwordToggle, say, setError, startOwnerSession } from "./auth.js";
+import { secretFrom } from "./team-model.js";
+
+/** An invitation secret brought here from the join page after "#join=", kept only in memory. */
+let joinSecret = "";
 
 const RESET_RETURN = `${location.origin}/signin/`;
 const input = (id) => document.getElementById(id);
@@ -53,7 +57,7 @@ async function signIn(event) {
   busy("signin-btn", null);
   if (result.status === 200 && result.data.access_token) {
     input("password").value = "";
-    startOwnerSession(result.data, email);
+    startOwnerSession(result.data, email, joinSecret);
     return;
   }
   const code = result.data.error_code || result.data.code || "";
@@ -152,6 +156,7 @@ function readReturn() {
   const hash = new URLSearchParams(location.hash.slice(1));
   if (!hash.size) return;
   history.replaceState(null, "", location.pathname + location.search);
+  joinSecret = secretFrom(hash.get("join") || "");
   if (hash.get("type") === "recovery" && hash.get("access_token")) {
     recoveryToken = hash.get("access_token");
     show("reset-view");

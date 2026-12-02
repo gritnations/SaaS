@@ -9,7 +9,16 @@ const REFERENCE = /^[A-Za-z0-9]{10}$/;
 /** An email made only of ordinary characters. Anything else is shown as text, never as a link, because a "?" or "&" could pre-fill a message when clicked. */
 const PLAIN_EMAIL = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 const input = (id) => document.getElementById(id);
-const data = { slug: "", currency: "GBP", zone: "Europe/London", start: "", bookings: [], filter: "all", open: "" };
+const data = {
+  slug: "",
+  currency: "GBP",
+  zone: "Europe/London",
+  start: "",
+  bookings: [],
+  filter: "all",
+  open: "",
+  canCancel: true,
+};
 /** The search on screen. `asked` numbers each request, so that a slow answer cannot replace a newer one. */
 const search = { query: "", bookings: [], understood: [], more: false, open: "", asked: 0 };
 
@@ -61,7 +70,7 @@ function details(b) {
     ),
   );
   const future = new Date(b.starts_at) > Date.now();
-  if (b.status === "confirmed" && future) {
+  if (b.status === "confirmed" && future && data.canCancel) {
     const message = el("p", { class: "small muted", role: "status" });
     const confirm = el("button", { type: "button", class: "btn small" }, "Yes, cancel it");
     const keep = el("button", { type: "button", class: "btn ghost small" }, "Keep it");
@@ -262,6 +271,7 @@ async function start() {
   const page = await startOwnerPage("bookings");
   if (!page) return;
   data.slug = page.slug;
+  data.canCancel = page.role !== "staff" || Boolean(page.permissions && page.permissions.cancel_refund);
   const pub = await publicBusiness(data.slug);
   if (pub) {
     data.currency = pub.currency || data.currency;

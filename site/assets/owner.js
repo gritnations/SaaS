@@ -4,6 +4,7 @@
 import { auth } from "./auth.js";
 import { API_URL, BOOKING_URL } from "./config.js";
 import { el, fill, money } from "./gn.js";
+import { menuFor, staffMayOpen } from "./team-model.js";
 
 const SESSION_KEY = "gn_owner_session";
 const PLAN_NAMES = { free: "Free", starter: "Starter", pro: "Pro" };
@@ -17,6 +18,7 @@ const MENU = [
   ["hours", "Opening hours", "/app/hours/"],
   ["payments", "Payments", "/app/payments/"],
   ["look", "Page design", "/app/look/"],
+  ["team", "Team", "/app/team/"],
   ["settings", "Settings", "/app/settings/"],
 ];
 
@@ -24,7 +26,7 @@ const MENU = [
 const PHONE_MENU = ["today", "bookings", "services", "settings"];
 
 /** The pages the More tab stands for: it shows as current on each of them. */
-const MORE_PAGES = ["more", "hours", "payments", "look", "plan"];
+const MORE_PAGES = ["more", "hours", "payments", "look", "team", "plan"];
 
 let session = null;
 
@@ -200,6 +202,7 @@ export function describePlan(b) {
  * @param {object} b The business from /owner/me.
  */
 function drawFrame(current, b) {
+  const staff = b.role === "staff";
   const plan = describePlan(b);
   const link = (key, label, href) =>
     el(
@@ -219,38 +222,44 @@ function drawFrame(current, b) {
       "div",
       { class: "biz" },
       el("span", { class: "biz-badge", "aria-hidden": "true" }, (b.name.trim()[0] || "?").toUpperCase()),
-      el("span", { class: "biz-text" }, el("strong", {}, b.name), el("span", {}, plan.name)),
+      el("span", { class: "biz-text" }, el("strong", {}, b.name), el("span", {}, staff ? "Staff" : plan.name)),
     ),
     el(
       "nav",
       { class: "menu", "aria-label": "Main menu" },
-      ...MENU.map(([key, label, href]) => link(key, label, href)),
+      ...menuFor(b.role, MENU).map(([key, label, href]) => link(key, label, href)),
     ),
-    el(
-      "section",
-      { class: "plan-card", "aria-label": "Your plan" },
-      el("span", { class: "eyebrow" }, "Your plan"),
-      el("strong", {}, plan.name),
-      el("span", { class: "bar", "aria-hidden": "true" }, bar),
-      el("span", { class: "small muted" }, plan.note),
-      el("a", { class: "small", href: "/app/plan/" }, b.plan === "free" ? "Change plan →" : "Manage your plan →"),
-    ),
+    staff
+      ? null
+      : el(
+          "section",
+          { class: "plan-card", "aria-label": "Your plan" },
+          el("span", { class: "eyebrow" }, "Your plan"),
+          el("strong", {}, plan.name),
+          el("span", { class: "bar", "aria-hidden": "true" }, bar),
+          el("span", { class: "small muted" }, plan.note),
+          el("a", { class: "small", href: "/app/plan/" }, b.plan === "free" ? "Change plan →" : "Manage your plan →"),
+        ),
     signOutButton,
   );
   fill(
     document.getElementById("bottom"),
-    ...MENU.filter(([key]) => PHONE_MENU.includes(key)).map(([key, label, href]) =>
-      el("a", { href, class: key === current ? "on" : null, "aria-current": key === current ? "page" : null }, label),
-    ),
-    el(
-      "a",
-      {
-        href: "/app/more/",
-        class: MORE_PAGES.includes(current) ? "on" : null,
-        "aria-current": current === "more" ? "page" : null,
-      },
-      "More",
-    ),
+    ...menuFor(b.role, MENU)
+      .filter(([key]) => staff || PHONE_MENU.includes(key))
+      .map(([key, label, href]) =>
+        el("a", { href, class: key === current ? "on" : null, "aria-current": key === current ? "page" : null }, label),
+      ),
+    staff
+      ? null
+      : el(
+          "a",
+          {
+            href: "/app/more/",
+            class: MORE_PAGES.includes(current) ? "on" : null,
+            "aria-current": current === "more" ? "page" : null,
+          },
+          "More",
+        ),
   );
 }
 
@@ -258,7 +267,8 @@ function drawFrame(current, b) {
  * Start an owner page: check the session, load the business and draw the frame.
  * Without a session it goes to sign-in; without a business it goes to the set-up screen.
  * @param {string} current The key of the current page, or "" for pages outside the menu.
- * @returns {Promise<{business: object, slug: string}|null>} The business, or null when the page is leaving.
+ * @returns {Promise<{business: object, slug: string, role: string, permissions: object|null}|null>} The business, who
+ *   is using it and, for staff, their switches; or null when the page is leaving.
  */
 export async function startOwnerPage(current) {
   session = readSession();
@@ -277,7 +287,22 @@ export async function startOwnerPage(current) {
   }
   const business = me.data.businesses[0];
   drawFrame(current, business);
-  return { business, slug: business.slug };
+  if (business.role === "staff") {
+    if (business.team_access === false) {
+      notice("app-msg", "Team access is paused for this business. Ask the owner.");
+      return null;
+    }
+    if (!staffMayOpen(current)) {
+      location.replace("/app/");
+      return null;
+    }
+  }
+  return {
+    business,
+    slug: business.slug,
+    role: business.role,
+    permissions: business.permissions || null,
+  };
 }
 
 /**

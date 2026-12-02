@@ -3,6 +3,7 @@
 // payment, and older booking and manage links. Tokens after "#" are never sent to a server.
 
 import { BOOKING_URL } from "./config.js";
+import { secretFrom } from "./team-model.js";
 
 const SESSION_KEY = "gn_owner_session";
 const hashText = location.hash.slice(1);
@@ -20,6 +21,22 @@ function emailFrom(token) {
     while (part.length % 4) part += "=";
     const bytes = Uint8Array.from(atob(part), (c) => c.charCodeAt(0));
     return JSON.parse(new TextDecoder().decode(bytes)).email || "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Read the invitation secret that was saved with the account when someone signed up from an invitation link.
+ * @param {string} token The access token.
+ * @returns {string} The secret, or "".
+ */
+function inviteFrom(token) {
+  try {
+    let part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    while (part.length % 4) part += "=";
+    const bytes = Uint8Array.from(atob(part), (c) => c.charCodeAt(0));
+    return secretFrom(JSON.parse(new TextDecoder().decode(bytes)).user_metadata?.join_token || "");
   } catch {
     return "";
   }
@@ -55,6 +72,9 @@ function destination() {
     } catch {
       return "/signin/";
     }
+    // Someone who signed up from an invitation link goes back to it to join the team.
+    const invite = type === "signup" ? inviteFrom(token) : "";
+    if (invite) return `/join/#${invite}`;
     // A new sign-up has no business yet, so it goes straight to set-up, which forwards anyone who already has one.
     return type === "signup" ? "/app/setup/" : "/app/";
   }

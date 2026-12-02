@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https://*.supabase.co https://*.gritnations.co.uk; base-uri 'none'; form-action 'none'"
+    />
+    <title>Join a team</title>
+    <link rel="stylesheet" href="/assets/gn.css" />
+    <link rel="stylesheet" href="/assets/landing-motion.css" />
+    <link rel="stylesheet" href="/assets/signup.css" />
+    <script type="module" src="/assets/join.js"></script>
+  </head>
+  <body class="signup">
+    <header class="signup-top">
+      <span class="brand">GRIT<span>NATIONS</span></span>
+    </header>
+
+    <main class="signup-main">
+      <section id="loading-view" aria-labelledby="loading-h">
+        <h1 id="loading-h" class="ln-grad">Checking your invitation…</h1>
+      </section>
+
+      <section id="invalid-view" aria-labelledby="invalid-h" hidden>
+        <h1 id="invalid-h" class="ln-grad" tabindex="-1">This invitation can't be used</h1>
+        <p class="lead" id="invalid-text">
+          The link may have expired, been used already, or been withdrawn. Ask the person who invited you to send a new
+          one.
+        </p>
+      </section>
+
+      <section id="join-view" aria-labelledby="join-h" hidden>
+        <span class="pill"><span class="dot" aria-hidden="true"></span>You're invited</span>
+        <h1 id="join-h" class="ln-grad" tabindex="-1">Join the team</h1>
+        <p class="lead">
+          <strong id="who"></strong>, you've been invited to help run bookings for <strong id="business"></strong>.
+        </p>
+
+        <div class="panel" id="signedin-box" hidden>
+          <p class="small">Signed in as <strong id="signedin-email"></strong>.</p>
+          <p class="notice warn" id="join-msg" role="alert" hidden></p>
+          <button class="btn block gn-cta" type="button" id="join-btn">Join the team</button>
+        </div>
+
+        <div class="panel" id="mismatch-box" hidden>
+          <p class="small">
+            You're signed in as a different address. This invitation is for <strong id="invited-email"></strong>.
+          </p>
+          <button class="btn ghost block" type="button" id="switch-btn">Sign out and use that address</button>
+        </div>
+
+        <div class="beam-card" id="signup-box" hidden>
+          <div class="ln-beam" aria-hidden="true"></div>
+          <form id="join-form" class="beam-inner" novalidate>
+            <label class="field" for="email"
+              >Email (you sign in with this)
+              <input id="email" type="email" autocomplete="username" readonly />
+              <span class="error" id="email-err" hidden></span>
+            </label>
+            <div class="field">
+              <label for="password">Choose a password</label>
+              <span class="pw-wrap">
+                <input id="password" type="password" autocomplete="new-password" minlength="8" required />
+                <button type="button" class="pw-toggle" id="pw-toggle" aria-pressed="false" aria-controls="password">
+                  Show
+                </button>
+              </span>
+              <span class="hint">At least 8 characters. A few unrelated words make a strong one.</span>
+              <span class="error" id="password-err" hidden></span>
+            </div>
+            <div class="field">
+              <label class="check" for="terms">
+                <input id="terms" type="checkbox" required />
+                <span
+                  >I agree to the
+                  <a href="https://gritnations.co.uk/terms.html" target="_blank" rel="noopener">Terms</a> and have read
+                  the
+                  <a href="https://gritnations.co.uk/privacy.html" target="_blank" rel="noopener">Privacy notice</a
+                  >.</span
+                >
+              </label>
+              <span class="error" id="terms-err" hidden></span>
+            </div>
+            <p class="notice warn" id="form-msg" role="alert" hidden></p>
+            <button class="btn block gn-cta" type="submit" id="create">Create account and join</button>
+          </form>
+          <p class="small muted center">
+            Already have an account with this email?
+            <button class="chip-btn" type="button" id="have-account">Sign in</button>
+          </p>
+        </div>
+      </section>
+
+      <section id="done-view" aria-labelledby="done-h" hidden>
+        <h1 id="done-h" class="ln-grad" tabindex="-1">Check your email</h1>
+        <p class="lead">
+          We sent a link to <strong id="done-email"></strong>. Open it to confirm your address. You'll then join the
+          team.
+        </p>
+        <div class="panel small muted">
+          <strong class="white">Can't find it?</strong><br />
+          Check your spam folder. The email comes from GritNations.
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">GritNations Ltd · London</footer>
+  </body>
+</html>

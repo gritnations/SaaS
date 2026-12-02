@@ -19,6 +19,10 @@ const DAYS = [
 let slug = "";
 /** The "These are right" control. */
 let confirmStep;
+/** Staff may look at the weekly hours but not change them. */
+let readOnly = false;
+/** Whether days off may be changed on this screen. */
+let canChangeDaysOff = true;
 /** Blocks per weekday: { 0: [{start, end}], ... }. */
 const week = {};
 
@@ -40,9 +44,9 @@ function toMinutes(value) {
  */
 function blockRow(day, index) {
   const block = week[day][index];
-  const start = el("input", { type: "time", step: 300, "aria-label": "Opens at" });
+  const start = el("input", { type: "time", step: 300, "aria-label": "Opens at", disabled: readOnly });
   start.value = block.start;
-  const end = el("input", { type: "time", step: 300, "aria-label": "Closes at" });
+  const end = el("input", { type: "time", step: 300, "aria-label": "Closes at", disabled: readOnly });
   end.value = block.end;
   start.addEventListener("change", () => {
     block.start = start.value;
@@ -55,7 +59,14 @@ function blockRow(day, index) {
     week[day].splice(index, 1);
     draw();
   });
-  return el("div", { class: "block" }, start, el("span", { "aria-hidden": "true" }, "–"), end, remove);
+  return el(
+    "div",
+    { class: "block" },
+    start,
+    el("span", { "aria-hidden": "true" }, "–"),
+    end,
+    readOnly ? null : remove,
+  );
 }
 
 /** Draw the week. */
@@ -64,7 +75,7 @@ function draw() {
     input("hours"),
     ...DAYS.map(([day, name]) => {
       const open = week[day].length > 0;
-      const toggle = el("input", { type: "checkbox", id: `day-${day}` });
+      const toggle = el("input", { type: "checkbox", id: `day-${day}`, disabled: readOnly });
       toggle.checked = open;
       toggle.addEventListener("change", () => {
         week[day] = toggle.checked ? [{ start: "09:00", end: "17:00" }] : [];
@@ -81,7 +92,7 @@ function draw() {
         { class: open ? "day-row" : "day-row closed" },
         el("label", { class: "check-row compact", for: `day-${day}` }, toggle, el("strong", {}, name)),
         open
-          ? el("div", { class: "blocks" }, ...week[day].map((_, i) => blockRow(day, i)), add)
+          ? el("div", { class: "blocks" }, ...week[day].map((_, i) => blockRow(day, i)), readOnly ? null : add)
           : el("span", { class: "muted small" }, "Closed"),
       );
     }),
@@ -191,16 +202,18 @@ function drawOff(entries) {
           el("p", {}, el("strong", {}, rangeLabel(entry))),
           entry.note ? el("p", { class: "small muted" }, entry.note) : null,
         ),
-        el(
-          "button",
-          {
-            class: "btn ghost small",
-            type: "button",
-            "aria-label": `Remove days off ${rangeLabel(entry)}`,
-            onclick: () => removeOff(entry.id),
-          },
-          "Remove",
-        ),
+        canChangeDaysOff
+          ? el(
+              "button",
+              {
+                class: "btn ghost small",
+                type: "button",
+                "aria-label": `Remove days off ${rangeLabel(entry)}`,
+                onclick: () => removeOff(entry.id),
+              },
+              "Remove",
+            )
+          : null,
       ),
     ),
   );
@@ -287,8 +300,13 @@ async function startDaysOff(timeZone) {
     zone = "Europe/London";
   }
   limitDates();
-  input("off-from").addEventListener("input", limitDates);
-  input("off-form").addEventListener("submit", addOff);
+  if (canChangeDaysOff) {
+    input("off-from").addEventListener("input", limitDates);
+    input("off-form").addEventListener("submit", addOff);
+  } else {
+    input("off-form").remove();
+    document.querySelector("#off-h + p").textContent = "These days are closed. The owner changes them.";
+  }
   const result = await owner(`/businesses/${slug}/time-off`);
   if (result.status === 200 && result.data && Array.isArray(result.data.entries)) drawOff(result.data.entries);
   else
@@ -303,18 +321,25 @@ async function start() {
   const page = await startOwnerPage("hours");
   if (!page) return;
   slug = page.slug;
+  readOnly = page.role === "staff";
+  canChangeDaysOff = !readOnly || Boolean(page.permissions && page.permissions.manage_days_off);
   startDaysOff(page.business.time_zone);
+  if (readOnly) {
+    input("save-hours").remove();
+    input("confirm").remove();
+    document.querySelector("#hours-h + p").textContent = "These are the opening hours. The owner changes them.";
+  }
   for (const [day] of DAYS) week[day] = [];
   const result = await owner(`/businesses/${slug}/hours`);
   if (result.status !== 200 || !result.data || !Array.isArray(result.data.blocks)) {
     fill(input("hours"), el("p", { class: "muted" }, "Opening hours couldn't load. Refresh the page to try again."));
-    input("save-hours").hidden = true;
+    if (!readOnly) input("save-hours").hidden = true;
     return;
   }
   for (const b of result.data.blocks) week[b.weekday].push({ start: b.start.slice(0, 5), end: b.end.slice(0, 5) });
   draw();
-  confirmStep = wireConfirm(slug, "hours_checked", input("hours"));
-  input("save-hours").addEventListener("click", save);
+  confirmStep = readOnly ? { saved: async () => undefined } : wireConfirm(slug, "hours_checked", input("hours"));
+  if (!readOnly) input("save-hours").addEventListener("click", save);
 }
 
 start();

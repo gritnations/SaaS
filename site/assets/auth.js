@@ -101,12 +101,13 @@ export function passwordToggle(buttonId, fieldId) {
 }
 
 /**
- * Keep a new sign-in for this browser tab and open the owner's Today screen.
+ * Keep a new sign-in for this browser tab and open the owner's Today screen, or the join page for an invitation.
  * The session is saved where the existing owner screens also read it, so the menu links keep working.
  * @param {{access_token: string, refresh_token?: string}} session The identity provider's session.
  * @param {string} email The email the owner signed in with.
+ * @param {string} [invite] An invitation secret to go back to, carried after "#" and never stored.
  */
-export function startOwnerSession(session, email) {
+export function startOwnerSession(session, email, invite = "") {
   try {
     sessionStorage.setItem(
       "gn_owner_session",
@@ -117,7 +118,7 @@ export function startOwnerSession(session, email) {
     openDashboard(session, "signin");
     return;
   }
-  location.assign("/app/");
+  location.assign(invite ? `/join/#${invite}` : "/app/");
 }
 
 /**
