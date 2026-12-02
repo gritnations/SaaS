@@ -5,7 +5,6 @@
 node_modules/
 schedule-booking/
 tests/
-.circleci/
 .github/
 .mypy_cache/
 .pytest_cache/
