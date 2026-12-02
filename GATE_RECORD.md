@@ -197,3 +197,38 @@ Review evidence is complete and the repository settings are in place. The exit c
 3. The responsible humans give explicit approval to keep the repository public, and the final pre-publication SHA is recorded here.
 
 Approvals: none recorded.
+
+## Current state (checked 2026-12-02)
+
+This section records how CI and branch protection stand now. Where it differs from the gate sections above, this section is current; the sections above are kept as the record of the gates.
+
+### CI
+
+- GitHub Actions is the only CI. The CircleCI configuration was removed in pull request 105.
+- The `Tests` workflow runs on every pull request, on every push to `main` and on manual dispatch.
+- Last run on `main`: commit `be8ebebe003c2fa5ebb7d5c6a533d2f3e01d2fd9`, all jobs passed. Counts read from the run log:
+
+| Job | Result |
+|---|---|
+| Functions (booking logic) | 0 failed in every test file |
+| Admin panel (pure logic) | 153 passed, 0 failed |
+| Firestore security rules (emulator) | 103 passed, 0 failed |
+| Python platform (3.11, 3.12, 3.13, 3.14) | 1419 passed, 1 skipped on each, database tests included |
+| Lint (ESLint, Prettier, Markdown) | 0 issues |
+
+The one skipped test checks that migration 0016 leaves nothing behind if it fails. It skips in CI because CI applies every migration first. This is known and accepted.
+
+### Branch protection on `main`
+
+Read from the repository settings on 2026-12-02:
+
+- a pull request with 1 approving review is required;
+- stale approvals are dismissed when new commits are pushed;
+- required status checks: `Python platform (3.11)`, `Python platform (3.12)`, `Python platform (3.13)`, `Python platform (3.14)` and `Lint (ESLint, Prettier, Markdown)`;
+- `enforce_admins` is off, so administrators may bypass these rules.
+
+`.github/workflows/branch-protection.yml` re-applies exactly these settings on every push to `main`. It no longer removes the review rule. Its last run, on `be8ebeb`, succeeded.
+
+### Administrator bypass
+
+The bypass is kept on purpose. Pull requests may be merged by an administrator without an approving review recorded on GitHub; the COO merges on the CEO's behalf. This decision was made by the COO on the CEO's behalf and is not yet confirmed.
