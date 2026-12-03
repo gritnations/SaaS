@@ -85,10 +85,12 @@ async function renew() {
 /**
  * Set a new password for the signed-in person, renewing the session once if it has expired.
  * @param {string} password The new password.
+ * @param {string} [current] The current password, sent so the provider can check it.
  * @returns {Promise<{status: number, data: any}>} The identity provider's answer. status 0 means no answer.
  */
-export async function setPassword(password) {
-  const call = () => auth("/user", { password }, { method: "PUT", token: session.access });
+export async function setPassword(password, current = "") {
+  const body = current ? { password, current_password: current } : { password };
+  const call = () => auth("/user", body, { method: "PUT", token: session.access });
   let answer = await call();
   if (answer.status === 401 && (await renew())) answer = await call();
   return answer;
