@@ -1007,6 +1007,56 @@ body.app {
   font-size: 16px;
 }
 
+.pw-wrap {
+  position: relative;
+  display: block;
+}
+
+.pw-wrap input {
+  width: 100%;
+  padding-right: 52px;
+}
+
+.pw-eye {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.pw-eye:hover,
+.pw-eye:focus-visible {
+  color: var(--text);
+}
+
+.pw-eye svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pw-eye .eye-shut,
+.pw-eye[aria-pressed="true"] .eye-open {
+  display: none;
+}
+
+.pw-eye[aria-pressed="true"] .eye-shut {
+  display: block;
+}
+
 @media (min-width: 800px) {
   .rules {
     display: grid;

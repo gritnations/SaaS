@@ -91,6 +91,19 @@ async function savePassword(event) {
   );
 }
 
+/**
+ * Show or hide the password in the field an eye button belongs to.
+ * @param {Event} event The click on the eye button.
+ */
+function togglePassword(event) {
+  const button = /** @type {HTMLButtonElement} */ (event.currentTarget);
+  const field = input(button.dataset.field || "");
+  const show = field.type === "password";
+  field.type = show ? "text" : "password";
+  button.setAttribute("aria-pressed", String(show));
+  button.setAttribute("aria-label", show ? "Hide password" : "Show password");
+}
+
 /** Start the page. */
 async function start() {
   const page = await startOwnerPage("account");
@@ -101,6 +114,7 @@ async function start() {
   input("a-role").textContent = page.role === "owner" ? "Owner" : "Staff";
   input("a-email").textContent = email || "Not known";
   input("password-form").addEventListener("submit", savePassword);
+  for (const eye of document.querySelectorAll(".pw-eye")) eye.addEventListener("click", togglePassword);
   if (!accountParts(page.role).business) {
     input("head-sub").textContent = "Your sign-in details";
     return;
