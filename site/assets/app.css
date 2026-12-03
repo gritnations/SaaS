@@ -973,6 +973,40 @@ body.app {
   justify-self: start;
 }
 
+.settings[hidden] {
+  display: none;
+}
+
+/* Your account */
+
+.facts {
+  margin: 0 0 20px;
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 8px 14px;
+  font-size: 14px;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.account-password {
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.account-password h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
 @media (min-width: 800px) {
   .rules {
     display: grid;

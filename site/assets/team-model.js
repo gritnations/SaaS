@@ -2,8 +2,11 @@
 // link's secret is read. Pure: no page, no network. The server decides what staff may do; this only keeps the screens
 // from offering what the server would refuse.
 
-/** The screens a staff member may open. Everything else, including Payments, Page design, Settings and Plan, is the owner's. */
-export const STAFF_PAGES = ["today", "bookings", "services", "hours"];
+/**
+ * The screens a staff member may open. Everything else, including Payments, Page design, Settings and Plan, is the
+ * owner's. Your account opens for staff with only their own details.
+ */
+export const STAFF_PAGES = ["today", "bookings", "services", "hours", "account"];
 
 /** The staff switches, in the order the owner sees them. The keys are the API's. */
 export const SWITCHES = [

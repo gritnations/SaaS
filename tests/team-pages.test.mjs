@@ -1,6 +1,6 @@
 // Tests for the team screens' rules. Run with: node --test tests/team-pages.test.mjs
 //
-// What these tests establish: staff may open only Today, Bookings, Services and Opening hours; the owner's menu is
+// What these tests establish: staff may open only Today, Bookings, Services, Opening hours and Your account; the owner's menu is
 // unchanged apart from Team; an invitation secret is accepted only if it looks like one the server makes; the four
 // switches are named as the API names them; an invitation's status reads clearly; and the menu groups keep each
 // role to its own screens without empty headings.
@@ -29,8 +29,8 @@ const MENU = [
   ["settings", "Settings", "/app/settings/"],
 ];
 
-test("staff may open only the four looking screens", () => {
-  assert.deepEqual(STAFF_PAGES, ["today", "bookings", "services", "hours"]);
+test("staff may open only the four looking screens and Your account", () => {
+  assert.deepEqual(STAFF_PAGES, ["today", "bookings", "services", "hours", "account"]);
   for (const page of STAFF_PAGES) assert.equal(staffMayOpen(page), true, page);
   for (const page of ["payments", "look", "team", "settings", "plan", "more", "", "setup"]) {
     assert.equal(staffMayOpen(page), false, page);
