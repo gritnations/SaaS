@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https://*.supabase.co https://*.gritnations.co.uk; base-uri 'none'; form-action 'none'"
+    />
+    <title>Your account</title>
+    <link rel="stylesheet" href="/assets/gn.css" />
+    <link rel="stylesheet" href="/assets/app.css" />
+    <script type="module" src="/assets/account.js"></script>
+  </head>
+  <body class="app">
+    <aside class="side" id="side" aria-label="Main menu"></aside>
+    <main class="main">
+      <header class="head">
+        <div>
+          <span class="muted small" id="head-sub">You and your business details</span>
+          <h1 id="head-title">Your account</h1>
+        </div>
+      </header>
+      <p class="notice warn" id="app-msg" role="alert" hidden></p>
+
+      <div class="settings">
+        <section class="panel" aria-labelledby="you-h">
+          <h2 id="you-h">You</h2>
+          <dl class="facts">
+            <dt>Name</dt>
+            <dd id="a-name"></dd>
+            <dt>Role</dt>
+            <dd id="a-role"></dd>
+            <dt>Sign-in email</dt>
+            <dd id="a-email"></dd>
+          </dl>
+          <form id="password-form" class="settings account-password" novalidate>
+            <h3>Change password</h3>
+            <label class="field" for="a-password"
+              >New password
+              <input id="a-password" type="password" minlength="8" maxlength="72" autocomplete="new-password"
+            /></label>
+            <label class="field" for="a-repeat"
+              >Type the new password again
+              <input id="a-repeat" type="password" minlength="8" maxlength="72" autocomplete="new-password"
+            /></label>
+            <p class="notice" id="password-msg" role="status" hidden></p>
+            <button class="btn" type="submit" id="save-password">Change password</button>
+          </form>
+        </section>
+
+        <form id="business-form" class="settings" novalidate>
+          <section class="panel" aria-labelledby="biz-h">
+            <h2 id="biz-h">Your business</h2>
+            <p class="small muted" id="s-region"></p>
+            <p class="small muted" id="s-holder"></p>
+            <label class="field" for="s-name"
+              >Business name <input id="s-name" type="text" maxlength="120" required
+            /></label>
+            <label class="field" for="s-contact"
+              >Email for booking notifications (private)
+              <input id="s-contact" type="email" maxlength="254" autocomplete="email"
+            /></label>
+          </section>
+
+          <section class="panel" aria-labelledby="pub-h">
+            <h2 id="pub-h">Contact details on your booking page</h2>
+            <p class="small muted">Shown to customers. Leave a box empty to hide it.</p>
+            <label class="field" for="s-address">Address <input id="s-address" type="text" maxlength="200" /></label>
+            <label class="field" for="s-phone">Phone <input id="s-phone" type="tel" maxlength="32" /></label>
+            <label class="field" for="s-email">Email <input id="s-email" type="email" maxlength="254" /></label>
+          </section>
+
+          <p class="notice" id="business-msg" role="status" hidden></p>
+          <button class="btn" type="submit" id="save-business">Save business details</button>
+        </form>
+      </div>
+    </main>
+    <nav class="bottom-nav" id="bottom" aria-label="Main menu"></nav>
+  </body>
+</html>

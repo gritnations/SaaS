@@ -32,7 +32,7 @@ const MENU = [
 test("staff may open only the four looking screens", () => {
   assert.deepEqual(STAFF_PAGES, ["today", "bookings", "services", "hours"]);
   for (const page of STAFF_PAGES) assert.equal(staffMayOpen(page), true, page);
-  for (const page of ["payments", "look", "team", "settings", "plan", "more", "", "setup"]) {
+  for (const page of ["payments", "look", "team", "settings", "plan", "account", "more", "", "setup"]) {
     assert.equal(staffMayOpen(page), false, page);
   }
 });

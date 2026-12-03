@@ -1,18 +1,10 @@
-// Owner Settings screen: business name, contact details, meeting link and booking rules.
+// Owner Settings screen: booking rules and the meeting link. Business details are on the Your account screen.
 // All text reaches the page through textContent.
 
 import { notice, owner, startOwnerPage } from "./owner.js";
 
 const input = (id) => document.getElementById(id);
 let slug = "";
-
-/** Where each time zone a business can be set up in is, as shown in Settings. */
-const ZONE_NAMES = {
-  "Europe/London": "United Kingdom",
-  "Asia/Dubai": "United Arab Emirates",
-  "Asia/Riyadh": "Saudi Arabia",
-  "Asia/Qatar": "Qatar",
-};
 
 /**
  * Read a box as a number. An empty box is not a number: Number("") would give 0.
@@ -48,15 +40,7 @@ function minutesToHours(minutes) {
  * @param {object} s The settings.
  */
 function fillForm(s) {
-  const place = ZONE_NAMES[s.time_zone] || s.time_zone;
-  input("s-region").textContent =
-    `${place}: times in ${s.time_zone.split("/").pop().replaceAll("_", " ")} time, prices in ${s.currency}. Set when your business was created.`;
-  input("s-name").value = s.name || "";
-  input("s-contact").value = s.contact_email || "";
   input("s-meeting").value = s.meeting_link || "";
-  input("s-address").value = s.public_address || "";
-  input("s-phone").value = s.public_phone || "";
-  input("s-email").value = s.public_email || "";
   input("s-notice").value = minutesToHours(s.notice_minutes);
   input("s-window").value = String(s.window_days);
   input("s-break").value = String(s.break_minutes);
@@ -65,25 +49,19 @@ function fillForm(s) {
 }
 
 /**
- * Save the form.
+ * Save the form. Only the rules and the meeting link are sent, so the business details are left as they are.
  * @param {SubmitEvent} event The submit event.
  */
 async function save(event) {
   event.preventDefault();
   const body = {
-    name: input("s-name").value.trim(),
-    contact_email: input("s-contact").value.trim(),
     meeting_link: input("s-meeting").value.trim(),
-    public_address: input("s-address").value.trim(),
-    public_phone: input("s-phone").value.trim(),
-    public_email: input("s-email").value.trim(),
     notice_minutes: hoursToMinutes("s-notice"),
     window_days: numberIn("s-window"),
     break_minutes: numberIn("s-break"),
     cancel_cutoff_minutes: hoursToMinutes("s-cancel"),
     move_cutoff_minutes: hoursToMinutes("s-move"),
   };
-  if (!body.name) return notice("settings-msg", "Enter your business name.");
   if (body.meeting_link && !body.meeting_link.startsWith("https://")) {
     return notice("settings-msg", "The meeting link must start with https://.");
   }
@@ -102,7 +80,7 @@ async function save(event) {
   notice(
     "settings-msg",
     result.status === 422
-      ? "Check the values: hours 0–720, days 1–365, a break of 0–240 minutes, valid emails, and an address of at least 3 characters."
+      ? "Check the values: hours 0–720, days 1–365, a break of 0–240 minutes, and a meeting link starting with https://."
       : "Your settings couldn't be saved right now. Please try again.",
   );
 }

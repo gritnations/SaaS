@@ -19,35 +19,15 @@
     <main class="main">
       <header class="head">
         <div>
-          <span class="muted small" id="head-sub">Your business and booking rules</span>
+          <span class="muted small" id="head-sub">Your booking rules</span>
           <h1 id="head-title">Settings</h1>
         </div>
       </header>
       <p class="notice warn" id="app-msg" role="alert" hidden></p>
       <form id="settings-form" class="settings" novalidate>
-        <section class="panel" aria-labelledby="biz-h">
-          <h2 id="biz-h">Your business</h2>
-          <p class="small muted" id="s-region"></p>
-          <label class="field" for="s-name"
-            >Business name <input id="s-name" type="text" maxlength="120" required
-          /></label>
-          <label class="field" for="s-contact"
-            >Email for booking notifications (private)
-            <input id="s-contact" type="email" maxlength="254" autocomplete="email"
-          /></label>
-          <label class="field" for="s-meeting"
-            >Meeting link for customers (optional)
-            <input id="s-meeting" type="url" maxlength="500" placeholder="https://"
-          /></label>
-        </section>
-
-        <section class="panel" aria-labelledby="pub-h">
-          <h2 id="pub-h">Contact details on your booking page</h2>
-          <p class="small muted">Shown to customers. Leave a box empty to hide it.</p>
-          <label class="field" for="s-address">Address <input id="s-address" type="text" maxlength="200" /></label>
-          <label class="field" for="s-phone">Phone <input id="s-phone" type="tel" maxlength="32" /></label>
-          <label class="field" for="s-email">Email <input id="s-email" type="email" maxlength="254" /></label>
-        </section>
+        <p class="small muted">
+          Your business name and contact details are in <a href="/app/account/">Your account</a>.
+        </p>
 
         <section class="panel" aria-labelledby="rules-h">
           <h2 id="rules-h">Booking rules</h2>
@@ -71,6 +51,10 @@
               <input id="s-move" type="number" min="0" max="720" step="0.5"
             /></label>
           </div>
+          <label class="field" for="s-meeting"
+            >Meeting link for customers (optional)
+            <input id="s-meeting" type="url" maxlength="500" placeholder="https://"
+          /></label>
         </section>
 
         <p class="notice" id="settings-msg" role="status" hidden></p>

@@ -33,7 +33,7 @@ const MENU_GROUPS = [
 const PHONE_MENU = ["today", "bookings", "services", "settings"];
 
 /** The pages the More tab stands for: it shows as current on each of them. */
-const MORE_PAGES = ["more", "hours", "payments", "look", "team", "plan"];
+const MORE_PAGES = ["more", "hours", "payments", "look", "team", "plan", "account"];
 
 let session = null;
 
@@ -80,6 +80,18 @@ async function renew() {
   if (result.status !== 200 || !result.data.access_token) return false;
   saveSession({ access: result.data.access_token, refresh: result.data.refresh_token, email: session.email });
   return true;
+}
+
+/**
+ * Set a new password for the signed-in person, renewing the session once if it has expired.
+ * @param {string} password The new password.
+ * @returns {Promise<{status: number, data: any}>} The identity provider's answer. status 0 means no answer.
+ */
+export async function setPassword(password) {
+  const call = () => auth("/user", { password }, { method: "PUT", token: session.access });
+  let answer = await call();
+  if (answer.status === 401 && (await renew())) answer = await call();
+  return answer;
 }
 
 /**
@@ -229,6 +241,7 @@ function drawFrame(current, b) {
     "Sign out",
   );
   signOutButton.addEventListener("click", signOut);
+  const accountLink = link("account", "Your account", "/app/account/");
   const planLink = link("plan", "Plan and billing", "/app/plan/");
   if (b.plan_status === "past_due") planLink.append(el("span", { class: "menu-flag" }, "Payment due"));
   fill(
@@ -248,7 +261,13 @@ function drawFrame(current, b) {
         ...items.map(([key, label, href]) => link(key, label, href)),
       ]),
     ),
-    el("nav", { class: "menu account", "aria-label": "Your account" }, staff ? null : planLink, signOutButton),
+    el(
+      "nav",
+      { class: "menu account", "aria-label": "Your account" },
+      staff ? null : accountLink,
+      staff ? null : planLink,
+      signOutButton,
+    ),
   );
   fill(
     document.getElementById("bottom"),
