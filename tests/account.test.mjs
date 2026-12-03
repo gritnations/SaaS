@@ -55,6 +55,7 @@ test("each refusal from the identity provider gets its own words", () => {
   assert.match(passwordRefusal("same_password"), /different/);
   assert.match(passwordRefusal("weak_password"), /stronger/);
   assert.match(passwordRefusal("reauthentication_needed"), /sign in again/);
+  assert.equal(passwordRefusal("current_password_invalid"), "Your current password isn't right.");
   assert.equal(passwordRefusal("current_password_mismatch"), "Your current password isn't right.");
   assert.equal(passwordRefusal("invalid_credentials"), "Your current password isn't right.");
   assert.equal(passwordRefusal("current_password_required"), "Enter your current password.");

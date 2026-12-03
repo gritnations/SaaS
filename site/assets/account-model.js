@@ -63,6 +63,7 @@ export function passwordRefusal(code) {
       return "Choose a stronger password.";
     case "reauthentication_needed":
       return "For your security, sign out and sign in again, then change your password.";
+    case "current_password_invalid":
     case "current_password_mismatch":
     case "invalid_credentials":
       return "Your current password isn't right.";
