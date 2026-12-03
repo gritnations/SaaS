@@ -26,3 +26,14 @@ export function passwordProblem(password, repeat) {
   if (password !== repeat) return "The two passwords don't match.";
   return "";
 }
+
+/**
+ * How a password field and its eye button look when the password is shown or hidden.
+ * @param {boolean} show Whether the password is shown.
+ * @returns {{type: string, pressed: string, label: string}} The field type and the button's state and label.
+ */
+export function eyeState(show) {
+  return show
+    ? { type: "text", pressed: "true", label: "Hide password" }
+    : { type: "password", pressed: "false", label: "Show password" };
+}
