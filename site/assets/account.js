@@ -1,7 +1,7 @@
 // Your account screen: who is signed in, a new password, and, for the owner, the business details shown to customers.
 // Staff see only their own details. All text reaches the page through textContent.
 
-import { accountParts, passwordProblem } from "./account-model.js";
+import { accountParts, eyeState, passwordProblem } from "./account-model.js";
 import { notice, owner, sessionEmail, setPassword, startOwnerPage } from "./owner.js";
 
 const input = (id) => document.getElementById(id);
@@ -75,6 +75,7 @@ async function savePassword(event) {
   if (result.status === 200) {
     input("a-password").value = "";
     input("a-repeat").value = "";
+    hidePasswords();
     notice("password-msg", "Password changed. Use it next time you sign in.", true);
     return;
   }
@@ -97,11 +98,24 @@ async function savePassword(event) {
  */
 function togglePassword(event) {
   const button = /** @type {HTMLButtonElement} */ (event.currentTarget);
-  const field = input(button.dataset.field || "");
-  const show = field.type === "password";
-  field.type = show ? "text" : "password";
-  button.setAttribute("aria-pressed", String(show));
-  button.setAttribute("aria-label", show ? "Hide password" : "Show password");
+  showPassword(button, input(button.dataset.field || "").type === "password");
+}
+
+/**
+ * Show or hide one password field and set its eye button to match.
+ * @param {HTMLButtonElement} button The eye button.
+ * @param {boolean} show Whether to show the password.
+ */
+function showPassword(button, show) {
+  const state = eyeState(show);
+  input(button.dataset.field || "").type = state.type;
+  button.setAttribute("aria-pressed", state.pressed);
+  button.setAttribute("aria-label", state.label);
+}
+
+/** Hide both password fields again, so a new password is never left on screen. */
+function hidePasswords() {
+  for (const eye of document.querySelectorAll(".pw-eye")) showPassword(/** @type {HTMLButtonElement} */ (eye), false);
 }
 
 /** Start the page. */
