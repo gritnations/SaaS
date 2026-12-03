@@ -103,7 +103,9 @@ class FakeBillingClient:
             prices=SimpleNamespace(list=self._list, create=self._create),
             checkout=SimpleNamespace(sessions=SimpleNamespace(create=self._session)),
             billing_portal=SimpleNamespace(sessions=SimpleNamespace(create=self._portal)),
+            invoices=SimpleNamespace(list=self._invoices),
         )
+        self.invoice_data: list[SimpleNamespace] = []
 
     def _call(self, name: str, *args: Any) -> None:
         """Record a request and raise the configured failure.
@@ -168,6 +170,18 @@ class FakeBillingClient:
         self._call("portal", params)
         return SimpleNamespace(url="https://billing.stripe.com/p/session/test")
 
+    def _invoices(self, params: dict[str, Any]) -> SimpleNamespace:
+        """Answer an invoice list request with the invoices set on the fake.
+
+        Args:
+            params: The request parameters.
+
+        Returns:
+            The page of invoices.
+        """
+        self._call("invoices", params)
+        return SimpleNamespace(data=self.invoice_data)
+
 
 def billing_provider(client: FakeBillingClient | None = None, billing: str | None = BILLING_SECRET) -> StripeProvider:
     """Build the adapter with both secrets.
@@ -231,7 +245,63 @@ def test_the_portal_link_is_for_the_business_customer() -> None:
     assert client.calls[0][1][0] == {"customer": "cus_test_1", "return_url": "https://book.example.com/#billing=portal"}
 
 
-@pytest.mark.parametrize("call", ["subscription", "portal"])
+def stripe_invoice(**changes: Any) -> SimpleNamespace:
+    """Build an invoice as Stripe returns it, with chosen fields changed.
+
+    Args:
+        **changes: Fields to replace.
+
+    Returns:
+        The invoice.
+    """
+    fields: dict[str, Any] = {
+        "id": "in_test_1",
+        "customer": "cus_test_1",
+        "number": "ABC-0001",
+        "created": 1_796_292_000,
+        "total": 2900,
+        "currency": "gbp",
+        "status": "paid",
+        "hosted_invoice_url": "https://invoice.stripe.com/i/example",
+        "invoice_pdf": "https://pay.stripe.com/invoice/example/pdf",
+    }
+    fields.update(changes)
+    return SimpleNamespace(**fields)
+
+
+def test_invoices_are_read_for_the_business_customer_without_drafts() -> None:
+    """The stored customer and the limit are sent; drafts are left out; fields are mapped in Stripe's order."""
+    client = FakeBillingClient()
+    client.invoice_data = [
+        stripe_invoice(status="draft", number=None, hosted_invoice_url=None, invoice_pdf=None),
+        stripe_invoice(),
+        stripe_invoice(number="ABC-0000", created=1_793_700_000, status="void", total=0, invoice_pdf=None),
+    ]
+    invoices = billing_provider(client).list_invoices("cus_test_1", 24)
+    assert client.calls == [("invoices", ({"customer": "cus_test_1", "limit": 24},))]
+    assert [(i.number, i.status, i.amount_minor, i.currency) for i in invoices] == [
+        ("ABC-0001", "paid", 2900, "GBP"),
+        ("ABC-0000", "void", 0, "GBP"),
+    ]
+    assert invoices[0].created == datetime.fromtimestamp(1_796_292_000, UTC)
+    assert invoices[0].page_url == "https://invoice.stripe.com/i/example"
+    assert invoices[0].pdf_url == "https://pay.stripe.com/invoice/example/pdf"
+    assert invoices[1].pdf_url is None
+
+
+def test_an_invoice_in_an_unexpected_shape_is_left_out() -> None:
+    """A missing total, a link that is not https or a missing date drops that invoice only."""
+    client = FakeBillingClient()
+    client.invoice_data = [
+        stripe_invoice(total=None),
+        stripe_invoice(hosted_invoice_url="http://invoice.example.com/i/1"),
+        stripe_invoice(created=None),
+        stripe_invoice(number="ABC-0002"),
+    ]
+    assert [i.number for i in billing_provider(client).list_invoices("cus_test_1", 24)] == ["ABC-0002"]
+
+
+@pytest.mark.parametrize("call", ["subscription", "portal", "invoices"])
 def test_stripe_billing_failures_become_the_boundary_error(call: str) -> None:
     """Any Stripe error surfaces as ProviderUnavailableError."""
     failure = stripe.APIConnectionError("network down")  # type: ignore[no-untyped-call]
@@ -239,8 +309,10 @@ def test_stripe_billing_failures_become_the_boundary_error(call: str) -> None:
     with pytest.raises(ProviderUnavailableError):
         if call == "subscription":
             adapter.start_subscription(ORDER)
-        else:
+        elif call == "portal":
             adapter.billing_portal_url("cus_test_1", "https://a")
+        else:
+            adapter.list_invoices("cus_test_1", 24)
 
 
 @pytest.mark.parametrize(

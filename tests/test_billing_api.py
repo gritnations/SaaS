@@ -23,7 +23,7 @@ from api.main import create_api
 from booking.owner import InvalidChangeError, Membership, NewBusiness
 from booking.service import NotFoundError
 from main import create_app
-from payments.base import CancellationQuote, PaymentEvent, ProviderUnavailableError
+from payments.base import BillingInvoice, CancellationQuote, PaymentEvent, ProviderUnavailableError
 
 ENV = {
     "STRIPE_SECRET_KEY": "sk_test_placeholder",
@@ -31,6 +31,15 @@ ENV = {
     "STRIPE_BILLING_WEBHOOK_SECRET": BILLING_SECRET,
 }
 TRIAL_END = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
+INVOICE = BillingInvoice(
+    number="ABC-0001",
+    created=datetime(2026, 12, 3, 10, 0, tzinfo=UTC),
+    amount_minor=2900,
+    currency="GBP",
+    status="paid",
+    page_url="https://invoice.stripe.com/i/example",
+    pdf_url="https://pay.stripe.com/invoice/example/pdf",
+)
 
 
 class TrialOwners(FakeOwners):
@@ -114,6 +123,19 @@ class FakeBilling:
         """
         self._record("portal", account, slug)
         return "https://billing.stripe.com/p/session/test"
+
+    def invoices(self, account: str, slug: str) -> list[BillingInvoice]:
+        """Answer with one paid invoice.
+
+        Args:
+            account: The account.
+            slug: The business.
+
+        Returns:
+            The invoices.
+        """
+        self._record("invoices", account, slug)
+        return [INVOICE]
 
     def cancel_quote(self, account: str, slug: str) -> CancellationQuote:
         """Answer with what a cancellation would refund.
@@ -243,6 +265,49 @@ def test_cancel_outcomes_map_to_answers_and_hide_provider_detail(path: str) -> N
         response = getattr(client(FakeBilling(failure)), method)(f"/owner/businesses/fade/billing{route}", headers=GOOD)
         assert response.status_code == status
         assert "Stripe could not" not in response.text
+
+
+def test_the_invoices_answer_from_the_billing_service_for_the_signed_in_account() -> None:
+    """The list needs sign-in, names the account and business, and carries no customer or provider identifier."""
+    billing = FakeBilling()
+    api = client(billing)
+    assert api.get("/owner/businesses/fade/billing/invoices").status_code == 401
+    response = api.get("/owner/businesses/fade/billing/invoices", headers=GOOD)
+    assert response.status_code == 200
+    assert response.json() == {
+        "invoices": [
+            {
+                "number": "ABC-0001",
+                "created": "2026-12-03T10:00:00Z",
+                "amount_minor": 2900,
+                "currency": "GBP",
+                "status": "paid",
+                "page_url": "https://invoice.stripe.com/i/example",
+                "pdf_url": "https://pay.stripe.com/invoice/example/pdf",
+            }
+        ]
+    }
+    assert "cus_" not in response.text and "in_" not in response.text
+    assert billing.calls == [("invoices", (ACCOUNT, "fade"))]
+
+
+@pytest.mark.parametrize(
+    ("failure", "status"),
+    [
+        (NotFoundError("Business not found."), 404),
+        (ProviderUnavailableError("Stripe could not list invoices."), 503),
+    ],
+)
+def test_invoice_outcomes_map_to_answers_and_hide_provider_detail(failure: Exception, status: int) -> None:
+    """Staff or another owner's business is 404; a provider failure is 503 without Stripe's wording."""
+    response = client(FakeBilling(failure)).get("/owner/businesses/fade/billing/invoices", headers=GOOD)
+    assert response.status_code == status
+    assert "Stripe could not" not in response.text
+
+
+def test_without_billing_the_invoices_are_unavailable() -> None:
+    """With no billing service the invoice list answers 503."""
+    assert client(None).get("/owner/businesses/fade/billing/invoices", headers=GOOD).status_code == 503
 
 
 def test_without_billing_cancelling_is_unavailable() -> None:

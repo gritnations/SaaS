@@ -57,6 +57,23 @@
           <button class="btn ghost" type="button" data-plan="pro">Choose Pro</button>
         </div>
       </section>
+
+      <section class="panel" id="invoices-box" aria-labelledby="invoices-h">
+        <h2 id="invoices-h">Payments and invoices</h2>
+        <p class="muted" id="invoices-msg">Loading…</p>
+        <table class="invoices" id="invoices" hidden>
+          <thead>
+            <tr>
+              <th scope="col">Date</th>
+              <th scope="col">Amount</th>
+              <th scope="col">Status</th>
+              <th scope="col"><span class="visually-hidden">Invoice</span></th>
+            </tr>
+          </thead>
+          <tbody id="invoice-rows"></tbody>
+        </table>
+      </section>
+
       <p class="small muted">You pay securely on Stripe's page. Plan contents are still being finalised.</p>
     </main>
     <nav class="bottom-nav" id="bottom" aria-label="Main menu"></nav>

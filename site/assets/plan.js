@@ -1,6 +1,7 @@
 // Owner Plan screen: the current plan, upgrades through Stripe Checkout and the Stripe customer portal.
 // All text reaches the page through textContent.
 
+import { invoiceRows } from "./invoice-model.js";
 import { describePlan, notice, owner, startOwnerPage } from "./owner.js";
 
 const input = (id) => document.getElementById(id);
@@ -136,6 +137,55 @@ async function openStripe(path, body, button) {
   );
 }
 
+/**
+ * Add a link that opens one of Stripe's invoice pages in a new tab.
+ * @param {HTMLElement} cell The table cell.
+ * @param {string} url The https:// link.
+ * @param {string} text The link text.
+ */
+function addLink(cell, url, text) {
+  if (!url) return;
+  const link = document.createElement("a");
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = text;
+  if (cell.childElementCount) cell.append(" · ");
+  cell.append(link);
+}
+
+/** Load and show the business's plan payments and invoices. */
+async function loadInvoices() {
+  const result = await owner(`/businesses/${slug}/billing/invoices`);
+  const message = input("invoices-msg");
+  if (result.status !== 200 || !result.data) {
+    message.textContent = "Your payments couldn't load right now. Refresh the page to try again.";
+    return;
+  }
+  const rows = invoiceRows(result.data.invoices);
+  if (!rows.length) {
+    message.textContent = "No payments yet. Your invoices will show here once you're on a paid plan.";
+    return;
+  }
+  const body = input("invoice-rows");
+  body.replaceChildren();
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    for (const text of [row.date, row.amount, row.status]) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      tr.append(td);
+    }
+    const links = document.createElement("td");
+    addLink(links, row.page, "View");
+    addLink(links, row.pdf, "PDF");
+    tr.append(links);
+    body.append(tr);
+  }
+  message.hidden = true;
+  input("invoices").hidden = false;
+}
+
 /** Start the page. */
 async function start() {
   const page = await startOwnerPage("plan");
@@ -153,6 +203,7 @@ async function start() {
   input("cancel-keep").addEventListener("click", () => {
     input("cancel-box").hidden = true;
   });
+  loadInvoices();
 
   const match = /^#billing=(done|cancelled|portal)$/.exec(location.hash);
   if (match) history.replaceState(null, "", location.pathname);

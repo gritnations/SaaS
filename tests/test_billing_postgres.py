@@ -37,6 +37,8 @@ from booking.service import (
     PaymentUnavailableError,
 )
 from payments.base import (
+    INVOICE_LIMIT,
+    BillingInvoice,
     CancellationQuote,
     HostedCheckout,
     ProviderUnavailableError,
@@ -68,6 +70,7 @@ class FakeBillingProvider:
         read_fail: If set, a read raises it.
         gate: If set, a read takes the state, then waits for this before answering.
         reading: Set when a read is waiting at the gate.
+        invoice_reads: ``(customer, limit)`` for each invoice list read.
     """
 
     name: str = "stripe"
@@ -81,6 +84,7 @@ class FakeBillingProvider:
     read_fail: Exception | None = None
     gate: threading.Event | None = None
     reading: threading.Event = field(default_factory=threading.Event)
+    invoice_reads: list[tuple[str, int]] = field(default_factory=list)
 
     def start_subscription(self, order: SubscriptionOrder) -> HostedCheckout:
         """Record the order.
@@ -107,6 +111,34 @@ class FakeBillingProvider:
             The link.
         """
         return f"https://billing.example.com/{customer_id}"
+
+    def list_invoices(self, customer_id: str, limit: int) -> list[BillingInvoice]:
+        """Record the read and answer with one paid invoice, or raise the read failure.
+
+        Args:
+            customer_id: The customer.
+            limit: The most invoices asked for.
+
+        Returns:
+            The invoices.
+
+        Raises:
+            Exception: The configured read failure, if any.
+        """
+        self.invoice_reads.append((customer_id, limit))
+        if self.read_fail is not None:
+            raise self.read_fail
+        return [
+            BillingInvoice(
+                number="ABC-0001",
+                created=datetime(2026, 12, 3, 10, 0, tzinfo=UTC),
+                amount_minor=2900,
+                currency="GBP",
+                status="paid",
+                page_url="https://invoice.example.com/1",
+                pdf_url=None,
+            )
+        ]
 
     def quote_cancellation(self, subscription_id: str, now: datetime) -> CancellationQuote:
         """Give the fixed quote.
@@ -473,6 +505,36 @@ def test_only_the_owner_of_a_paid_plan_can_cancel_it(world: World) -> None:
     with pytest.raises(NotFoundError):
         world.billing.cancel_quote(str(uuid.uuid4()), slug)
     assert world.provider.cancelled == [] and plan_of(world, slug)[:2] == ("starter", "active")
+
+
+def test_invoices_are_read_for_the_owner_from_the_stored_customer(world: World) -> None:
+    """A business that never subscribed has none and Stripe is not asked; once subscribed, the stored customer
+    is read with the limit; staff and other accounts get not found, without reaching Stripe."""
+    account, slug, business_id = sign_up(world)
+    assert world.billing.invoices(account, slug) == []
+    assert world.provider.invoice_reads == []
+    world.billing.record(event(world, business_id, "subscription_active", plan="pro"))
+    listed = world.billing.invoices(account, slug)
+    assert [(i.number, i.status) for i in listed] == [("ABC-0001", "paid")]
+    assert world.provider.invoice_reads == [("cus_test_1", INVOICE_LIMIT)]
+    staff = str(uuid.uuid4())
+    with world.database.connection() as connection:
+        connection.execute(
+            "INSERT INTO business_members (business_id, user_id, role) VALUES (%s, %s, 'staff')", (business_id, staff)
+        )
+    for outsider in (staff, str(uuid.uuid4())):
+        with pytest.raises(NotFoundError):
+            world.billing.invoices(outsider, slug)
+    assert world.provider.invoice_reads == [("cus_test_1", INVOICE_LIMIT)]
+
+
+def test_when_stripe_cannot_list_invoices_the_error_reaches_the_caller(world: World) -> None:
+    """A failed read surfaces as the boundary error, for the API to answer 503."""
+    account, slug, business_id = sign_up(world)
+    world.billing.record(event(world, business_id, "subscription_active", plan="pro"))
+    world.provider.read_fail = ProviderUnavailableError("Stripe could not list invoices.")
+    with pytest.raises(ProviderUnavailableError):
+        world.billing.invoices(account, slug)
 
 
 def test_a_failed_cancellation_leaves_the_plan_unchanged(world: World) -> None:

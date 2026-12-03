@@ -34,6 +34,7 @@ import stripe
 from pydantic import ValidationError
 
 from payments.base import (
+    BillingInvoice,
     BookingPaymentEvent,
     CancellationQuote,
     CheckoutOrder,
@@ -69,6 +70,8 @@ _SUBSCRIPTION_STATUS: dict[str, Literal["subscription_active", "subscription_pas
     "incomplete_expired": "subscription_ended",
 }
 """How a Stripe subscription status maps to the boundary's statuses. Others need no action."""
+_INVOICE_STATUSES = ("paid", "open", "void", "uncollectible")
+"""The invoice statuses shown to a business. Drafts are left out."""
 
 
 class StripeConfigError(RuntimeError):
@@ -226,6 +229,46 @@ class StripeProvider:
         except stripe.StripeError as exc:
             raise self._unavailable("open billing portal", exc) from None
         return str(portal.url)
+
+    def list_invoices(self, customer_id: str, limit: int) -> list[BillingInvoice]:
+        """Read the business's plan invoices from Stripe, newest first, leaving out drafts.
+
+        An invoice in an unexpected shape is left out and logged without its contents.
+
+        Args:
+            customer_id: The business's Stripe customer.
+            limit: The most invoices to read.
+
+        Returns:
+            The invoices.
+
+        Raises:
+            ProviderUnavailableError: If Stripe refused or could not be reached.
+        """
+        try:
+            page: Any = self._client.v1.invoices.list({"customer": customer_id, "limit": limit})
+        except stripe.StripeError as exc:
+            raise self._unavailable("list invoices", exc) from None
+        invoices: list[BillingInvoice] = []
+        for item in page.data:
+            status = getattr(item, "status", None)
+            if status not in _INVOICE_STATUSES:
+                continue
+            try:
+                invoices.append(
+                    BillingInvoice(
+                        number=_text(getattr(item, "number", None)),
+                        created=datetime.fromtimestamp(int(item.created), UTC),
+                        amount_minor=int(item.total),
+                        currency=str(item.currency).upper(),
+                        status=status,
+                        page_url=_text(getattr(item, "hosted_invoice_url", None)),
+                        pdf_url=_text(getattr(item, "invoice_pdf", None)),
+                    )
+                )
+            except (AttributeError, TypeError, ValueError, ValidationError):
+                LOGGER.warning("stripe list invoices: skipped an invoice in an unexpected shape")
+        return invoices
 
     @staticmethod
     def _text_id(value: object) -> str | None:
