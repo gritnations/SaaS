@@ -38,14 +38,54 @@
           </dl>
           <form id="password-form" class="settings account-password" novalidate>
             <h3>Change password</h3>
-            <label class="field" for="a-password"
-              >New password
-              <input id="a-password" type="password" minlength="8" maxlength="72" autocomplete="new-password"
-            /></label>
-            <label class="field" for="a-repeat"
-              >Type the new password again
-              <input id="a-repeat" type="password" minlength="8" maxlength="72" autocomplete="new-password"
-            /></label>
+            <div class="field">
+              <label for="a-password">New password</label>
+              <span class="pw-wrap">
+                <input id="a-password" type="password" minlength="8" maxlength="72" autocomplete="new-password" />
+                <button
+                  type="button"
+                  class="pw-eye"
+                  data-field="a-password"
+                  aria-controls="a-password"
+                  aria-pressed="false"
+                  aria-label="Show password"
+                >
+                  <svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                  <svg class="eye-shut" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M4 4l16 16" />
+                  </svg>
+                </button>
+              </span>
+            </div>
+            <div class="field">
+              <label for="a-repeat">Type the new password again</label>
+              <span class="pw-wrap">
+                <input id="a-repeat" type="password" minlength="8" maxlength="72" autocomplete="new-password" />
+                <button
+                  type="button"
+                  class="pw-eye"
+                  data-field="a-repeat"
+                  aria-controls="a-repeat"
+                  aria-pressed="false"
+                  aria-label="Show password"
+                >
+                  <svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                  <svg class="eye-shut" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M4 4l16 16" />
+                  </svg>
+                </button>
+              </span>
+            </div>
             <p class="notice" id="password-msg" role="status" hidden></p>
             <button class="btn" type="submit" id="save-password">Change password</button>
           </form>
