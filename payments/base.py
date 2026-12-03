@@ -244,6 +244,34 @@ class CancellationQuote(BaseModel):
     unused_days: Annotated[int, Field(ge=0)]
 
 
+INVOICE_LIMIT = 24
+"""The most invoices read for one business, newest first."""
+
+
+class BillingInvoice(BaseModel):
+    """One of the platform's invoices to a business for its plan, as the provider reports it.
+
+    Attributes:
+        number: The invoice number the provider shows, or ``None`` when it has none.
+        created: When the invoice was created.
+        amount_minor: The invoice total in minor units.
+        currency: Upper-case ISO 4217 code.
+        status: ``"paid"``, ``"open"``, ``"void"`` or ``"uncollectible"``. Drafts are never reported.
+        page_url: The provider's page for the invoice, or ``None`` when it has none.
+        pdf_url: The provider's PDF of the invoice, or ``None`` when it has none.
+    """
+
+    model_config = STRICT
+
+    number: Annotated[str, StringConstraints(max_length=64)] | None
+    created: AwareDatetime
+    amount_minor: ReportedAmountMinor
+    currency: Currency
+    status: Literal["paid", "open", "void", "uncollectible"]
+    page_url: SecureUrl | None
+    pdf_url: SecureUrl | None
+
+
 @runtime_checkable
 class SubscriptionBilling(Protocol):
     """A provider through which the platform bills businesses for their plan.
@@ -282,6 +310,21 @@ class SubscriptionBilling(Protocol):
 
         Raises:
             ProviderUnavailableError: If the provider could not create it.
+        """
+        ...
+
+    def list_invoices(self, customer_id: str, limit: int) -> list[BillingInvoice]:
+        """Read the business's plan invoices, newest first, leaving out drafts.
+
+        Args:
+            customer_id: The business's customer record.
+            limit: The most invoices to return.
+
+        Returns:
+            The invoices.
+
+        Raises:
+            ProviderUnavailableError: If the provider could not be asked.
         """
         ...
 

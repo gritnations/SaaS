@@ -33,6 +33,8 @@ from booking.owner import PLAN_CURRENCY, PLAN_PRICES, InvalidChangeError
 from booking.payments import first_delivery
 from booking.service import NotFoundError
 from payments.base import (
+    INVOICE_LIMIT,
+    BillingInvoice,
     CancellationQuote,
     SubscriptionBilling,
     SubscriptionEvent,
@@ -100,6 +102,18 @@ class BillingBackend(Protocol):
 
         Returns:
             The portal link.
+        """
+        ...
+
+    def invoices(self, account: str, slug: str) -> list[BillingInvoice]:
+        """See :meth:`BillingService.invoices`.
+
+        Args:
+            account: The verified account identifier.
+            slug: The business's public identifier.
+
+        Returns:
+            The business's plan invoices, newest first.
         """
         ...
 
@@ -241,6 +255,29 @@ class BillingService:
         if business.customer_id is None:
             raise InvalidChangeError("This business has no subscription to manage.")
         return self._provider.billing_portal_url(business.customer_id, f"{self._site_url}/#billing=portal")
+
+    def invoices(self, account: str, slug: str) -> list[BillingInvoice]:
+        """List the platform's invoices to a business for its plan, newest first.
+
+        The customer record comes from the business, never from the request. A business that has never
+        subscribed has no invoices.
+
+        Args:
+            account: The verified account identifier.
+            slug: The business's public identifier.
+
+        Returns:
+            Up to :data:`payments.base.INVOICE_LIMIT` invoices.
+
+        Raises:
+            NotFoundError: If the account does not manage the business.
+            payments.base.ProviderUnavailableError: If the provider could not be reached.
+        """
+        with self._database.connection() as connection:
+            business = self._member(connection, account, slug)
+        if business.customer_id is None:
+            return []
+        return self._provider.list_invoices(business.customer_id, INVOICE_LIMIT)
 
     def _paid(self, account: str, slug: str) -> tuple[str, str]:
         """Find the subscription of a business the account manages that is on a paid plan.

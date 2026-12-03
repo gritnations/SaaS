@@ -1405,6 +1405,38 @@ class CancelPlanOut(BaseModel):
     unused_days: int
 
 
+class InvoiceOut(BaseModel):
+    """One of the platform's invoices to the business for its plan.
+
+    Attributes:
+        number: The invoice number, or ``None``.
+        created: When the invoice was created.
+        amount_minor: The invoice total in minor units.
+        currency: Upper-case ISO 4217 code.
+        status: ``"paid"``, ``"open"``, ``"void"`` or ``"uncollectible"``.
+        page_url: The provider's page for the invoice, or ``None``.
+        pdf_url: The provider's PDF of the invoice, or ``None``.
+    """
+
+    number: str | None
+    created: datetime
+    amount_minor: int
+    currency: str
+    status: Literal["paid", "open", "void", "uncollectible"]
+    page_url: str | None
+    pdf_url: str | None
+
+
+class InvoicesOut(BaseModel):
+    """The business's plan invoices, newest first.
+
+    Attributes:
+        invoices: The invoices, at most 24.
+    """
+
+    invoices: list[InvoiceOut]
+
+
 def _time_off_out(entries: list[TimeOff]) -> list[TimeOffOut]:
     """Convert days-off entries for the response.
 
@@ -2114,6 +2146,21 @@ def build_router(
         """
         found = require_billing()
         return ConnectOut(url=payment_answer(lambda: found.portal(who, business)))
+
+    @router.get("/businesses/{business}/billing/invoices", response_model=InvoicesOut)
+    def plan_invoices(who: Account, business: Slug) -> InvoicesOut:
+        """List the platform's invoices to the business for its plan, newest first. Owner only.
+
+        Args:
+            who: The verified account.
+            business: Business slug.
+
+        Returns:
+            The invoices, with the provider's page and PDF links.
+        """
+        found = require_billing()
+        listed = payment_answer(lambda: found.invoices(who, business))
+        return InvoicesOut(invoices=[InvoiceOut(**invoice.model_dump()) for invoice in listed])
 
     @router.get("/businesses/{business}/billing/cancel-quote", response_model=CancelPlanOut)
     def plan_cancel_quote(who: Account, business: Slug) -> CancelPlanOut:

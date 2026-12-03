@@ -1159,6 +1159,39 @@ body.app {
   justify-self: start;
 }
 
+#invoices-box {
+  margin-top: 16px;
+}
+
+.invoices {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.invoices[hidden] {
+  display: none;
+}
+
+.invoices th,
+.invoices td {
+  padding: 10px 8px 10px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.invoices th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.invoices td:last-child {
+  text-align: right;
+  padding-right: 0;
+}
+
 /* Page design: look editor */
 
 .look-layout {
