@@ -1,7 +1,7 @@
-// Owner Your account screen: who is signed in, a new password, and the business details shown to customers.
-// Owner only for now: staff are sent back to Today. All text reaches the page through textContent.
+// Your account screen: who is signed in, a new password, and, for the owner, the business details shown to customers.
+// Staff see only their own details. All text reaches the page through textContent.
 
-import { passwordProblem } from "./account-model.js";
+import { accountParts, passwordProblem } from "./account-model.js";
 import { notice, owner, sessionEmail, setPassword, startOwnerPage } from "./owner.js";
 
 const input = (id) => document.getElementById(id);
@@ -100,8 +100,13 @@ async function start() {
   input("a-name").textContent = page.business.display_name || "Not set";
   input("a-role").textContent = page.role === "owner" ? "Owner" : "Staff";
   input("a-email").textContent = email || "Not known";
-  input("s-holder").textContent = email ? `Main account holder: ${email} (you).` : "";
   input("password-form").addEventListener("submit", savePassword);
+  if (!accountParts(page.role).business) {
+    input("head-sub").textContent = "Your sign-in details";
+    return;
+  }
+  input("s-holder").textContent = email ? `Main account holder: ${email} (you).` : "";
+  input("business-form").hidden = false;
   const result = await owner(`/businesses/${slug}/settings`);
   if (result.status !== 200 || !result.data) {
     notice("business-msg", "Your business details couldn't load. Refresh the page to try again.");

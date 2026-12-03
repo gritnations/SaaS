@@ -973,6 +973,10 @@ body.app {
   justify-self: start;
 }
 
+.settings[hidden] {
+  display: none;
+}
+
 /* Your account */
 
 .facts {

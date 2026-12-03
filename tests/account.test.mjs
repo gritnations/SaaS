@@ -1,13 +1,18 @@
 // Tests for the Your account screen's rules. Run with: node --test tests/account.test.mjs
 //
-// What these tests establish: a new password is refused before it is sent when it is shorter than the sign-up pages
+// What these tests establish: the owner sees both parts of the screen and staff only their own details; a new password is refused before it is sent when it is shorter than the sign-up pages
 // allow or the two copies differ, and accepted otherwise. Whether staff may open the page is tested with the other
 // team rules in team-pages.test.mjs.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MIN_PASSWORD, passwordProblem } from "../site/assets/account-model.js";
+import { MIN_PASSWORD, accountParts, passwordProblem } from "../site/assets/account-model.js";
+
+test("the owner sees both parts, staff only their own details", () => {
+  assert.deepEqual(accountParts("owner"), { you: true, business: true });
+  assert.deepEqual(accountParts("staff"), { you: true, business: false });
+});
 
 test("the shortest password matches the sign-up pages", () => {
   assert.equal(MIN_PASSWORD, 8);

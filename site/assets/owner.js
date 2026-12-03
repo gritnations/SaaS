@@ -264,7 +264,7 @@ function drawFrame(current, b) {
     el(
       "nav",
       { class: "menu account", "aria-label": "Your account" },
-      staff ? null : accountLink,
+      accountLink,
       staff ? null : planLink,
       signOutButton,
     ),
@@ -277,7 +277,15 @@ function drawFrame(current, b) {
         el("a", { href, class: key === current ? "on" : null, "aria-current": key === current ? "page" : null }, label),
       ),
     staff
-      ? null
+      ? el(
+          "a",
+          {
+            href: "/app/account/",
+            class: current === "account" ? "on" : null,
+            "aria-current": current === "account" ? "page" : null,
+          },
+          "Account",
+        )
       : el(
           "a",
           {

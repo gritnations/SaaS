@@ -1,5 +1,16 @@
 // The rules behind the Your account screen. Pure: no page, no network. The identity provider decides whether a
-// password is accepted; this only stops a mistake before it is sent.
+// password is accepted, and the server decides who may change the business; this only keeps the screen from offering
+// what they would refuse.
+
+/**
+ * Which parts of the Your account screen a person sees. Staff see only their own details; the business details are
+ * the owner's, and the server refuses staff the settings route as well.
+ * @param {string} role "owner" or "staff".
+ * @returns {{you: boolean, business: boolean}} The parts to show.
+ */
+export function accountParts(role) {
+  return { you: true, business: role === "owner" };
+}
 
 /** The shortest password the sign-up and reset pages accept. */
 export const MIN_PASSWORD = 8;
