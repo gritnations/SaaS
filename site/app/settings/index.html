@@ -60,6 +60,44 @@
         <p class="notice" id="settings-msg" role="status" hidden></p>
         <button class="btn" type="submit" id="save-settings">Save settings</button>
       </form>
+
+      <form id="reminders-form" class="settings reminders" novalidate hidden>
+        <section class="panel" aria-labelledby="reminders-h">
+          <h2 id="reminders-h">Reminders</h2>
+          <p class="small muted">Emails we send your customers before their booking.</p>
+          <label class="check-row" for="r-day"
+            ><input id="r-day" type="checkbox" />
+            <span
+              ><strong>The day before</strong><br /><span class="small muted"
+                >Sent 24 hours before the booking.</span
+              ></span
+            ></label
+          >
+          <label class="check-row" for="r-early"
+            ><input id="r-early" type="checkbox" />
+            <span
+              ><strong>An earlier reminder</strong><br /><span class="small muted" id="r-early-note"
+                >Sent at the time you choose below.</span
+              ></span
+            ></label
+          >
+          <p class="small muted" id="r-upgrade" hidden>
+            Part of the paid plans. See <a href="/app/plan/">Plan and billing</a>.
+          </p>
+          <label class="field" for="r-hours"
+            >When to send the earlier reminder
+            <select id="r-hours"></select>
+          </label>
+          <label class="field" for="r-note"
+            >A note added to every reminder (optional)
+            <input id="r-note" type="text" maxlength="200" autocomplete="off" aria-describedby="r-note-count" />
+            <span class="small muted" id="r-note-count" aria-live="polite">0 / 200</span>
+          </label>
+        </section>
+
+        <p class="notice" id="reminders-msg" role="status" hidden></p>
+        <button class="btn" type="submit" id="save-reminders">Save reminders</button>
+      </form>
     </main>
     <nav class="bottom-nav" id="bottom" aria-label="Main menu"></nav>
   </body>

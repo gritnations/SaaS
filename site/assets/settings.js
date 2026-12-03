@@ -1,10 +1,12 @@
-// Owner Settings screen: booking rules and the meeting link. Business details are on the Your account screen.
-// All text reaches the page through textContent.
+// Owner Settings screen: booking rules, the meeting link and reminders. Business details are on the Your account
+// screen. All text reaches the page through textContent.
 
 import { notice, owner, startOwnerPage } from "./owner.js";
+import { EARLY_CHOICES, NOTE_MAX, noteProblem, reminderChanges, reminderForm, saveProblem } from "./reminder-model.js";
 
 const input = (id) => document.getElementById(id);
 let slug = "";
+let reminderPlan = false;
 
 /**
  * Read a box as a number. An empty box is not a number: Number("") would give 0.
@@ -98,6 +100,75 @@ async function start() {
   }
   fillForm(result.data);
   input("settings-form").addEventListener("submit", save);
+  loadReminders();
+}
+
+/**
+ * Show the reminder settings. Without the paid plans, the earlier reminder is shown off and can't be changed.
+ * @param {{allowed: boolean, day: boolean, early: boolean, hours: number, note: string}} form The form values.
+ */
+function fillReminders(form) {
+  reminderPlan = form.allowed;
+  input("r-day").checked = form.day;
+  input("r-early").checked = form.early;
+  input("r-hours").value = String(form.hours);
+  input("r-note").value = form.note;
+  for (const id of ["r-early", "r-hours"]) input(id).disabled = !form.allowed;
+  input("r-upgrade").hidden = form.allowed;
+  countNote();
+}
+
+/** Show how many characters the note has. */
+function countNote() {
+  input("r-note-count").textContent = `${input("r-note").value.length} / ${NOTE_MAX}`;
+}
+
+/**
+ * Save the reminder settings. Only reminder fields are sent.
+ * @param {SubmitEvent} event The submit event.
+ */
+async function saveReminders(event) {
+  event.preventDefault();
+  const form = {
+    allowed: reminderPlan,
+    day: input("r-day").checked,
+    early: input("r-early").checked,
+    hours: Number(input("r-hours").value),
+    note: input("r-note").value,
+  };
+  const problem = noteProblem(form.note);
+  if (problem) return notice("reminders-msg", problem);
+  input("save-reminders").disabled = true;
+  const result = await owner(`/businesses/${slug}/reminders`, { method: "PATCH", body: reminderChanges(form) });
+  input("save-reminders").disabled = false;
+  const saved = result.status === 200 ? reminderForm(result.data) : null;
+  if (saved) {
+    fillReminders(saved);
+    notice("reminders-msg", "Reminders saved. They apply to bookings from now on.", true);
+    return;
+  }
+  notice("reminders-msg", saveProblem(result.status, result.data));
+}
+
+/** Load the reminder settings and show the Reminders section. */
+async function loadReminders() {
+  for (const choice of EARLY_CHOICES) {
+    const option = document.createElement("option");
+    option.value = String(choice.hours);
+    option.textContent = choice.label;
+    input("r-hours").append(option);
+  }
+  input("reminders-form").hidden = false;
+  const result = await owner(`/businesses/${slug}/reminders`);
+  const form = result.status === 200 ? reminderForm(result.data) : null;
+  if (!form) {
+    notice("reminders-msg", "Your reminders couldn't load. Refresh the page to try again.");
+    input("save-reminders").disabled = true;
+    return;
+  }
+  fillReminders(form);
+  input("r-note").addEventListener("input", countNote);
+  input("reminders-form").addEventListener("submit", saveReminders);
 }
 
 start();
