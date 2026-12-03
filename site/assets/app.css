@@ -977,6 +977,35 @@ body.app {
   display: none;
 }
 
+/* Reminders on Settings */
+
+.reminders {
+  margin-top: 28px;
+}
+
+.reminders select {
+  min-height: 48px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.reminders select:focus {
+  outline: none;
+  border-color: var(--select);
+  box-shadow: 0 0 0 3px var(--focus-glow);
+}
+
+.reminders select:disabled,
+.reminders .check-row:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 /* Your account */
 
 .facts {
