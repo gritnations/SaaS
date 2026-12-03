@@ -37,3 +37,38 @@ export function eyeState(show) {
     ? { type: "text", pressed: "true", label: "Hide password" }
     : { type: "password", pressed: "false", label: "Show password" };
 }
+
+/**
+ * Check a password change: the current password, then the new one typed twice.
+ * @param {string} current The current password.
+ * @param {string} password The new password.
+ * @param {string} repeat The same new password typed again.
+ * @returns {string} What is wrong, or "" when it can be sent.
+ */
+export function changeProblem(current, password, repeat) {
+  if (!current) return "Enter your current password.";
+  return passwordProblem(password, repeat);
+}
+
+/**
+ * The words to show when the identity provider refuses a password change.
+ * @param {string} code The provider's error code, or "" when there is none.
+ * @returns {string} The message.
+ */
+export function passwordRefusal(code) {
+  switch (code) {
+    case "same_password":
+      return "Choose a password different from your current one.";
+    case "weak_password":
+      return "Choose a stronger password.";
+    case "reauthentication_needed":
+      return "For your security, sign out and sign in again, then change your password.";
+    case "current_password_mismatch":
+    case "invalid_credentials":
+      return "Your current password isn't right.";
+    case "current_password_required":
+      return "Enter your current password.";
+    default:
+      return "Your password couldn't be changed right now. Please try again.";
+  }
+}

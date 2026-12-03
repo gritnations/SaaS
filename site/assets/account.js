@@ -1,7 +1,7 @@
 // Your account screen: who is signed in, a new password, and, for the owner, the business details shown to customers.
 // Staff see only their own details. All text reaches the page through textContent.
 
-import { accountParts, eyeState, passwordProblem } from "./account-model.js";
+import { accountParts, changeProblem, eyeState, passwordRefusal } from "./account-model.js";
 import { notice, owner, sessionEmail, setPassword, startOwnerPage } from "./owner.js";
 
 const input = (id) => document.getElementById(id);
@@ -66,13 +66,15 @@ async function saveBusiness(event) {
  */
 async function savePassword(event) {
   event.preventDefault();
+  const current = input("a-current").value;
   const password = input("a-password").value;
-  const problem = passwordProblem(password, input("a-repeat").value);
+  const problem = changeProblem(current, password, input("a-repeat").value);
   if (problem) return notice("password-msg", problem);
   input("save-password").disabled = true;
-  const result = await setPassword(password);
+  const result = await setPassword(password, current);
   input("save-password").disabled = false;
   if (result.status === 200) {
+    input("a-current").value = "";
     input("a-password").value = "";
     input("a-repeat").value = "";
     hidePasswords();
@@ -80,16 +82,7 @@ async function savePassword(event) {
     return;
   }
   const code = (result.data && (result.data.error_code || result.data.code)) || "";
-  notice(
-    "password-msg",
-    code === "same_password"
-      ? "Choose a password different from your current one."
-      : code === "weak_password"
-        ? "Choose a stronger password."
-        : code === "reauthentication_needed"
-          ? "For your security, sign out and sign in again, then change your password."
-          : "Your password couldn't be changed right now. Please try again.",
-  );
+  notice("password-msg", passwordRefusal(code));
 }
 
 /**
