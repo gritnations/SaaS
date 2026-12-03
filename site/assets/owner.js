@@ -1,10 +1,10 @@
 // Shared parts of the owner screens: the signed-in session, calls to the owner API, and the page frame
-// (sidebar, phone menu and plan card). All text reaches the page through textContent.
+// (grouped sidebar, phone menu and account links). All text reaches the page through textContent.
 
 import { auth } from "./auth.js";
 import { API_URL, BOOKING_URL } from "./config.js";
 import { el, fill, money } from "./gn.js";
-import { menuFor, staffMayOpen } from "./team-model.js";
+import { groupMenu, menuFor, staffMayOpen } from "./team-model.js";
 
 const SESSION_KEY = "gn_owner_session";
 const PLAN_NAMES = { free: "Free", starter: "Starter", pro: "Pro" };
@@ -20,6 +20,13 @@ const MENU = [
   ["look", "Page design", "/app/look/"],
   ["team", "Team", "/app/team/"],
   ["settings", "Settings", "/app/settings/"],
+];
+
+/** The sidebar's groups, in order: the everyday screens first, then those set up once. */
+const MENU_GROUPS = [
+  { title: "", keys: ["today", "bookings"] },
+  { title: "Your business", keys: ["services", "hours", "look", "payments"] },
+  { title: "Manage", keys: ["team", "settings"] },
 ];
 
 /** The shorter phone menu. The last tab, More, opens a page listing the screens that do not fit. */
@@ -211,10 +218,19 @@ function drawFrame(current, b) {
       el("i", { "aria-hidden": "true" }),
       label,
     );
-  const bar = el("i");
-  bar.style.width = `${Math.round(plan.fraction * 100)}%`;
-  const signOutButton = el("button", { type: "button", class: "signout" }, "Sign out");
+  const onTrial = b.plan === "free" && plan.trialLeft > 0;
+  const planLine = onTrial
+    ? `${plan.name} · ${plan.trialLeft} ${plan.trialLeft === 1 ? "day" : "days"} left`
+    : plan.name;
+  const signOutButton = el(
+    "button",
+    { type: "button", class: "signout" },
+    el("i", { "aria-hidden": "true" }),
+    "Sign out",
+  );
   signOutButton.addEventListener("click", signOut);
+  const planLink = link("plan", "Plan and billing", "/app/plan/");
+  if (b.plan_status === "past_due") planLink.append(el("span", { class: "menu-flag" }, "Payment due"));
   fill(
     document.getElementById("side"),
     el("a", { class: "brand", href: "/app/" }, "GRIT", el("span", {}, "NATIONS")),
@@ -222,25 +238,17 @@ function drawFrame(current, b) {
       "div",
       { class: "biz" },
       el("span", { class: "biz-badge", "aria-hidden": "true" }, (b.name.trim()[0] || "?").toUpperCase()),
-      el("span", { class: "biz-text" }, el("strong", {}, b.name), el("span", {}, staff ? "Staff" : plan.name)),
+      el("span", { class: "biz-text" }, el("strong", {}, b.name), el("span", {}, staff ? "Staff" : planLine)),
     ),
     el(
       "nav",
       { class: "menu", "aria-label": "Main menu" },
-      ...menuFor(b.role, MENU).map(([key, label, href]) => link(key, label, href)),
+      ...groupMenu(b.role, MENU, MENU_GROUPS).flatMap(({ title, items }) => [
+        title ? el("span", { class: "menu-group" }, title) : null,
+        ...items.map(([key, label, href]) => link(key, label, href)),
+      ]),
     ),
-    staff
-      ? null
-      : el(
-          "section",
-          { class: "plan-card", "aria-label": "Your plan" },
-          el("span", { class: "eyebrow" }, "Your plan"),
-          el("strong", {}, plan.name),
-          el("span", { class: "bar", "aria-hidden": "true" }, bar),
-          el("span", { class: "small muted" }, plan.note),
-          el("a", { class: "small", href: "/app/plan/" }, b.plan === "free" ? "Change plan →" : "Manage your plan →"),
-        ),
-    signOutButton,
+    el("nav", { class: "menu account", "aria-label": "Your account" }, staff ? null : planLink, signOutButton),
   );
   fill(
     document.getElementById("bottom"),

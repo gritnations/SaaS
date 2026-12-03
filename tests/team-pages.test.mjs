@@ -2,7 +2,8 @@
 //
 // What these tests establish: staff may open only Today, Bookings, Services and Opening hours; the owner's menu is
 // unchanged apart from Team; an invitation secret is accepted only if it looks like one the server makes; the four
-// switches are named as the API names them; and an invitation's status reads clearly.
+// switches are named as the API names them; an invitation's status reads clearly; and the menu groups keep each
+// role to its own screens without empty headings.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -10,6 +11,7 @@ import { test } from "node:test";
 import {
   STAFF_PAGES,
   SWITCHES,
+  groupMenu,
   invitationStatus,
   menuFor,
   secretFrom,
@@ -42,6 +44,34 @@ test("a staff menu has no Payments, Page design, Team or Settings", () => {
   );
   assert.equal(menuFor("owner", MENU).length, MENU.length);
   assert.ok(menuFor("owner", MENU).some(([key]) => key === "team"));
+});
+
+const GROUPS = [
+  { title: "", keys: ["today", "bookings"] },
+  { title: "Your business", keys: ["services", "hours", "look", "payments"] },
+  { title: "Manage", keys: ["team", "settings"] },
+];
+
+const shape = (groups) => groups.map(({ title, items }) => [title, items.map(([key]) => key)]);
+
+test("the owner sees every group, in order, with every screen", () => {
+  assert.deepEqual(shape(groupMenu("owner", MENU, GROUPS)), [
+    ["", ["today", "bookings"]],
+    ["Your business", ["services", "hours", "look", "payments"]],
+    ["Manage", ["team", "settings"]],
+  ]);
+});
+
+test("staff see only their screens, and a group left empty for them has no heading", () => {
+  assert.deepEqual(shape(groupMenu("staff", MENU, GROUPS)), [
+    ["", ["today", "bookings"]],
+    ["Your business", ["services", "hours"]],
+  ]);
+});
+
+test("a screen missing from the menu is skipped, not shown blank", () => {
+  const groups = [{ title: "Extra", keys: ["today", "nowhere"] }];
+  assert.deepEqual(shape(groupMenu("owner", MENU, groups)), [["Extra", ["today"]]]);
 });
 
 test("an invitation secret is read only if it looks like one", () => {

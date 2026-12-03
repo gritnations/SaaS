@@ -100,6 +100,7 @@ body.app {
 
 .menu a {
   display: flex;
+  white-space: nowrap;
   align-items: center;
   gap: 10px;
   height: 36px;
@@ -134,48 +135,56 @@ body.app {
   background: var(--mint);
 }
 
-.plan-card {
+.menu-group {
+  padding: 14px 10px 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.menu.account {
   margin-top: auto;
-  display: grid;
-  gap: 8px;
-  padding: 14px;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: var(--panel);
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 
-.plan-card strong {
-  font-size: 14px;
-}
-
-.bar {
-  height: 4px;
-  border-radius: 100px;
-  background: rgba(255, 255, 255, 0.08);
-  overflow: hidden;
-}
-
-.bar i {
-  display: block;
-  height: 4px;
-  width: 0;
-  border-radius: 100px;
-  background: var(--mint);
+.menu-flag {
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--amber, #e0aa55);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .signout {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
   text-align: left;
-  padding: 4px 10px;
   cursor: pointer;
 }
 
 .signout:hover {
+  background: rgba(255, 255, 255, 0.04);
   color: #ffffff;
+}
+
+.signout i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.3);
 }
 
 /* Main column */

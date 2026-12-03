@@ -36,6 +36,24 @@ export function menuFor(role, menu) {
 }
 
 /**
+ * Sort the items a person may see into the menu's groups, in the groups' order.
+ * A group left with no items for this person is dropped, so staff never see an empty heading.
+ * @param {string} role "owner" or "staff".
+ * @param {Array<[string, string, string]>} menu All items as [key, label, address].
+ * @param {Array<{title: string, keys: string[]}>} groups The groups; an empty title means no heading.
+ * @returns {Array<{title: string, items: Array<[string, string, string]>}>} The groups this person sees.
+ */
+export function groupMenu(role, menu, groups) {
+  const allowed = menuFor(role, menu);
+  return groups
+    .map(({ title, keys }) => ({
+      title,
+      items: keys.map((key) => allowed.find(([k]) => k === key)).filter(Boolean),
+    }))
+    .filter((group) => group.items.length > 0);
+}
+
+/**
  * Read an invitation secret from the part of a web address after "#".
  * @param {string} hashText The address's hash, with or without the "#".
  * @returns {string} The secret, or "" when it does not look like one.
