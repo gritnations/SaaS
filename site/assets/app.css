@@ -386,8 +386,9 @@ body.app {
 }
 
 @media (min-width: 1100px) {
+  /* 360 pixels keeps "Get button code" and the other paired buttons on one line. */
   .grid {
-    grid-template-columns: minmax(0, 1fr) 320px;
+    grid-template-columns: minmax(0, 1fr) 360px;
   }
 
   .grid.staff {
@@ -425,8 +426,9 @@ body.app {
   border: 1px solid var(--line);
 }
 
+/* 44 pixels on a phone, 30 from 700 pixels up, as for .mini. */
 .tabs button {
-  height: 30px;
+  height: 44px;
   padding: 0 12px;
   border: 0;
   border-radius: 6px;
@@ -441,6 +443,12 @@ body.app {
   background: rgba(255, 255, 255, 0.08);
   color: #ffffff;
   font-weight: 600;
+}
+
+@media (min-width: 700px) {
+  .tabs button {
+    height: 30px;
+  }
 }
 
 .day-label {
@@ -574,18 +582,26 @@ body.app {
   background: rgba(0, 0, 0, 0.2);
 }
 
+/* The whole link shows, wrapping onto more lines, so the owner can read what they are sharing. */
 .link-box span {
   flex: 1 1 auto;
   min-width: 0;
+  padding: 6px 0;
   font-size: 13px;
+  line-height: 1.4;
   font-family: ui-monospace, Consolas, monospace;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
+/* The wrapping link must not squeeze the Copy button. */
+.link-box .mini {
+  flex: none;
+}
+
+/* 44 pixels on a phone, an easy target for a finger; the smaller size returns where a mouse is likely. */
 .mini {
-  height: 30px;
+  height: 44px;
+  min-width: 44px;
   padding: 0 10px;
   border-radius: 6px;
   border: 1px solid var(--line-strong);
@@ -594,6 +610,13 @@ body.app {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+}
+
+@media (min-width: 700px) {
+  .mini {
+    height: 30px;
+    min-width: 0;
+  }
 }
 
 .two {
