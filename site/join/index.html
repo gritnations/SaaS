@@ -53,41 +53,43 @@
           <button class="btn ghost block" type="button" id="switch-btn">Sign out and use that address</button>
         </div>
 
-        <div class="beam-card" id="signup-box" hidden>
-          <div class="ln-beam" aria-hidden="true"></div>
-          <form id="join-form" class="beam-inner" novalidate>
-            <label class="field" for="email"
-              >Email (you sign in with this)
-              <input id="email" type="email" autocomplete="username" readonly />
-              <span class="error" id="email-err" hidden></span>
-            </label>
-            <div class="field">
-              <label for="password">Choose a password</label>
-              <span class="pw-wrap">
-                <input id="password" type="password" autocomplete="new-password" minlength="8" required />
-                <button type="button" class="pw-toggle" id="pw-toggle" aria-pressed="false" aria-controls="password">
-                  Show
-                </button>
-              </span>
-              <span class="hint">At least 8 characters. A few unrelated words make a strong one.</span>
-              <span class="error" id="password-err" hidden></span>
-            </div>
-            <div class="field">
-              <label class="check" for="terms">
-                <input id="terms" type="checkbox" required />
-                <span
-                  >I agree to the
-                  <a href="https://gritnations.co.uk/terms.html" target="_blank" rel="noopener">Terms</a> and have read
-                  the
-                  <a href="https://gritnations.co.uk/privacy.html" target="_blank" rel="noopener">Privacy notice</a
-                  >.</span
-                >
+        <div id="signup-box" hidden>
+          <div class="beam-card">
+            <div class="ln-beam" aria-hidden="true"></div>
+            <form id="join-form" class="beam-inner" novalidate>
+              <label class="field" for="email"
+                >Email (you sign in with this)
+                <input id="email" type="email" autocomplete="username" readonly />
+                <span class="error" id="email-err" hidden></span>
               </label>
-              <span class="error" id="terms-err" hidden></span>
-            </div>
-            <p class="notice warn" id="form-msg" role="alert" hidden></p>
-            <button class="btn block gn-cta" type="submit" id="create">Create account and join</button>
-          </form>
+              <div class="field">
+                <label for="password">Choose a password</label>
+                <span class="pw-wrap">
+                  <input id="password" type="password" autocomplete="new-password" minlength="8" required />
+                  <button type="button" class="pw-toggle" id="pw-toggle" aria-pressed="false" aria-controls="password">
+                    Show
+                  </button>
+                </span>
+                <span class="hint">At least 8 characters. A few unrelated words make a strong one.</span>
+                <span class="error" id="password-err" hidden></span>
+              </div>
+              <div class="field">
+                <label class="check" for="terms">
+                  <input id="terms" type="checkbox" required />
+                  <span
+                    >I agree to the
+                    <a href="https://gritnations.co.uk/terms.html" target="_blank" rel="noopener">Terms</a> and have
+                    read the
+                    <a href="https://gritnations.co.uk/privacy.html" target="_blank" rel="noopener">Privacy notice</a
+                    >.</span
+                  >
+                </label>
+                <span class="error" id="terms-err" hidden></span>
+              </div>
+              <p class="notice warn" id="form-msg" role="alert" hidden></p>
+              <button class="btn block gn-cta" type="submit" id="create">Create account and join</button>
+            </form>
+          </div>
           <p class="small muted center">
             Already have an account with this email?
             <button class="chip-btn" type="button" id="have-account">Sign in</button>
