@@ -544,6 +544,24 @@ class StripeProvider:
             raise self._unavailable("create account", exc) from None
         return str(account.id)
 
+    def rename_account(self, account_id: str, business_name: str) -> None:
+        """Set the account's display name, which Stripe's payment page shows for a direct charge.
+
+        Only the display name changes. The statement descriptor, which has stricter rules, is left to the
+        business in its Stripe Dashboard.
+
+        Args:
+            account_id: The account.
+            business_name: The business's name, 1 to 120 characters, as for :meth:`create_account`.
+
+        Raises:
+            ProviderUnavailableError: If Stripe refused or could not be reached.
+        """
+        try:
+            self._client.v2.core.accounts.update(account_id, {"display_name": business_name})
+        except stripe.StripeError as exc:
+            raise self._unavailable("rename account", exc) from None
+
     def onboarding_url(self, account_id: str, return_url: str, refresh_url: str) -> str:
         """Get a single-use Stripe sign-up link for the account.
 

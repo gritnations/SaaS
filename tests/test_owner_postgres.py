@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 from psycopg import Connection
+from test_payments_postgres import FakeProvider
 
 from booking.owner import (
     ConflictError,
@@ -269,6 +270,29 @@ def test_owner_changes_show_on_the_public_side(pair: Pair) -> None:
     )
     _, _, days = pair.bookings.availability(pair.a, "hour", datetime.now(UTC).date() + timedelta(days=1), 1)
     assert [slot.time for slot in days[0].slots] == ["09:00"]
+
+
+def test_a_new_business_name_reaches_the_payment_account(pair: Pair) -> None:
+    """A rename is passed on to the business's payment account; a business without one causes no call; a
+    provider failure does not stop the rename being saved."""
+    database = Database(DatabaseSettings.from_env({"DATABASE_URL": os.environ[URL_ENV]}))
+    provider = FakeProvider()
+    owners = OwnerService(database, payments=provider)
+    try:
+        owners.update_settings(pair.owner_a, pair.a, SettingsChanges(name="No Account Yet"))
+        assert provider.renamed == []
+        with database.connection() as connection:
+            connection.execute("UPDATE businesses SET payment_account_id = 'acct_rename' WHERE slug = %s", (pair.a,))
+        owners.update_settings(pair.owner_a, pair.a, SettingsChanges(window_days=30))
+        assert provider.renamed == []
+        assert owners.update_settings(pair.owner_a, pair.a, SettingsChanges(name="Fade & Co")).name == "Fade & Co"
+        assert provider.renamed == [("acct_rename", "Fade & Co")]
+        provider.fail_rename = True
+        assert owners.update_settings(pair.owner_a, pair.a, SettingsChanges(name="Fade and Co")).name == "Fade and Co"
+        assert provider.renamed[-1] == ("acct_rename", "Fade and Co")
+        assert owners.settings(pair.owner_a, pair.a).name == "Fade and Co"
+    finally:
+        database.close()
 
 
 def test_contact_details_saved_by_an_owner_reach_customers_in_the_same_fields(pair: Pair) -> None:
