@@ -29,7 +29,7 @@ STRIPE_ENV = {"STRIPE_SECRET_KEY": "sk_test_placeholder", "STRIPE_WEBHOOK_SECRET
 SERVICE = Service(id="internal", slug="cut", name="Haircut", duration_minutes=30, price_minor=2500)
 SLOT = Slot(
     "10:00",
-    "10:00 to 10:30",
+    "10:00 to 10:30 am",
     datetime(2026, 11, 3, 10, 0, tzinfo=UTC),
     datetime(2026, 11, 3, 10, 30, tzinfo=UTC),
     True,

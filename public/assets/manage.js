@@ -1,7 +1,20 @@
 // The customer manage page: view, move or cancel one booking with the private code from the email link.
 // The code stays in the address after "#", so it is never sent to a server in a URL. It goes in request bodies.
 
-import { addDays, api, contactBlock, dateParts, downloadCalendar, el, fill, money, showBusiness, today } from "./gn.js";
+import {
+  addDays,
+  api,
+  clock,
+  clockAt,
+  contactBlock,
+  dateParts,
+  downloadCalendar,
+  el,
+  fill,
+  money,
+  showBusiness,
+  today,
+} from "./gn.js";
 import { applyLook } from "./look.js";
 
 const CHUNK_DAYS = 14;
@@ -41,14 +54,12 @@ function readLink() {
 /**
  * Format an instant in the business's time zone.
  * @param {string} iso An ISO 8601 instant.
- * @returns {string} For example "Thursday 22 October at 10:30".
+ * @returns {string} For example "Thursday 22 October at 10:30 am".
  */
 function when(iso) {
   const zone = state.booking.time_zone;
   const date = new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "long", day: "numeric", month: "long" });
-  const time = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" });
-  const at = new Date(iso);
-  return `${date.format(at)} at ${time.format(at)}`;
+  return `${date.format(new Date(iso))} at ${clockAt(iso, zone)}`;
 }
 
 /**
@@ -340,7 +351,7 @@ function movePanel() {
                 render();
               },
             },
-            s.time,
+            clock(s.time),
           ),
         ),
       ),
@@ -357,7 +368,7 @@ function movePanel() {
         state.busy
           ? "Moving…"
           : state.time && day
-            ? `Move to ${dateParts(day.date).dow} ${dateParts(day.date).day}, ${state.time}`
+            ? `Move to ${dateParts(day.date).dow} ${dateParts(day.date).day}, ${clock(state.time)}`
             : "Pick a time",
       ),
       el(

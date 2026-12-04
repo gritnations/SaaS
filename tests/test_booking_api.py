@@ -45,7 +45,7 @@ BUSINESS = Business(
 INTRO = Service(id="internal-service-id", slug="intro", name="Introductory call", duration_minutes=30, price_minor=0)
 SLOT = Slot(
     "09:00",
-    "9:00 – 9:30 AM",
+    "9:00 to 9:30 am",
     datetime(2026, 11, 3, 9, 0, tzinfo=LONDON),
     datetime(2026, 11, 3, 9, 30, tzinfo=LONDON),
     True,
@@ -193,7 +193,7 @@ def test_availability_returns_days_and_slots() -> None:
     )
     assert response.status_code == 200
     assert response.json()["days"] == [
-        {"date": "2026-11-03", "slots": [{"time": "09:00", "label": "9:00 – 9:30 AM", "available": True}]}
+        {"date": "2026-11-03", "slots": [{"time": "09:00", "label": "9:00 to 9:30 am", "available": True}]}
     ]
 
 

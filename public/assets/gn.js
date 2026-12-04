@@ -92,6 +92,29 @@ export function dateParts(iso) {
 }
 
 /**
+ * Write a time of day on the 12-hour clock, as people read it in the UK.
+ * @param {string} hhmm A time as "HH:MM" on the 24-hour clock.
+ * @returns {string} For example "9:30 am" or "12:15 pm"; the input unchanged if it is not "HH:MM".
+ */
+export function clock(hhmm) {
+  const match = /^(\d{2}):(\d{2})$/.exec(String(hhmm));
+  if (!match) return String(hhmm);
+  const hour = Number(match[1]) % 24;
+  return `${hour % 12 || 12}:${match[2]} ${hour < 12 ? "am" : "pm"}`;
+}
+
+/**
+ * Write the time of day of an instant in a time zone, on the 12-hour clock.
+ * @param {string|Date} instant An ISO 8601 instant or a Date.
+ * @param {string} timeZone An IANA time zone.
+ * @returns {string} For example "2:15 pm".
+ */
+export function clockAt(instant, timeZone) {
+  const hhmm = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return clock(hhmm.format(new Date(instant)));
+}
+
+/**
  * Add days to a local date.
  * @param {string} iso A date as "YYYY-MM-DD".
  * @param {number} days Days to add.
