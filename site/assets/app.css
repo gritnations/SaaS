@@ -507,7 +507,7 @@ body.app {
 
 @media (min-width: 700px) {
   .bk-row {
-    grid-template-columns: 64px minmax(0, 1fr) auto;
+    grid-template-columns: 72px minmax(0, 1fr) auto;
   }
 
   .bk-row .meta {
