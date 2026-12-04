@@ -10,6 +10,7 @@ business that does not exist, so the routes reveal nothing about other businesse
 Customer details leave the database only through this module, and only to a member of the business.
 """
 
+import logging
 import re
 import uuid
 from collections.abc import Mapping
@@ -83,8 +84,10 @@ from contracts import (
     WindowDays,
     from_row,
 )
-from payments.base import AccountPayments, BookingRefunds
+from payments.base import AccountPayments, BookingRefunds, ProviderUnavailableError
 from postgres import Database
+
+LOGGER = logging.getLogger(__name__)
 
 MAX_DAYS_PER_REQUEST = 62
 """The most days one bookings request may cover."""
@@ -726,12 +729,14 @@ class OwnerService:
             notifier: Sends booking emails after an owner change is committed. ``None`` sends nothing.
             refunds: Refund adapters by gateway name, to give a paid booking's payment back when the business
                 cancels it. ``None`` means a paid booking cannot be cancelled here.
-            payments: The payment provider, for payment links on added bookings. ``None`` means no payment links.
+            payments: The payment provider, for payment links on added bookings and for passing a new business
+                name to the business's payment account. ``None`` means neither.
             site_url: Where a payment link's checkout returns to. ``None`` means no payment links.
         """
         self._database = database
         self._notifier = notifier
         self._refunds = refunds
+        self._payments = payments
         self._bookings = BookingService(database, notifier=notifier, payments=payments, site_url=site_url)
 
     @staticmethod
@@ -1377,6 +1382,10 @@ class OwnerService:
     def update_settings(self, account: str, slug: str, changes: SettingsChanges) -> Settings:
         """Change some booking settings. Existing bookings are not affected.
 
+        A new business name is also given to the business's payment account, if it has one, after the change is
+        saved, so customers see it when they pay. If the provider cannot be reached the name is still saved
+        here and a warning is logged.
+
         Args:
             account: The verified account identifier.
             slug: The business's public identifier.
@@ -1399,7 +1408,30 @@ class OwnerService:
                     (*values.values(), business.id),
                 )
                 business = self._member_business(connection, account, slug)
-            return self._settings(connection, business)
+            payment_account = self._payment_account(connection, business) if "name" in fields else None
+            settings = self._settings(connection, business)
+        if payment_account is not None and self._payments is not None:
+            try:
+                self._payments.rename_account(payment_account, business.name)
+            except ProviderUnavailableError:
+                LOGGER.warning("payment account not renamed business=%s", slug)
+        return settings
+
+    @staticmethod
+    def _payment_account(connection: psycopg.Connection[Any], business: Business) -> str | None:
+        """Read the business's payment account, if it has one.
+
+        Args:
+            connection: An open connection.
+            business: The business.
+
+        Returns:
+            The account identifier, or ``None``.
+        """
+        row: Any = connection.execute(
+            "SELECT payment_account_id FROM businesses WHERE id = %s", (business.id,)
+        ).fetchone()
+        return None if row is None else row[0]
 
     @staticmethod
     def _reminder_settings(connection: psycopg.Connection[Any], business: Business) -> ReminderSettings:

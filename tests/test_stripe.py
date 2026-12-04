@@ -107,7 +107,7 @@ class FakeClient:
         self.v1 = SimpleNamespace(checkout=SimpleNamespace(sessions=SimpleNamespace(create=self._session)))
         self.v2 = SimpleNamespace(
             core=SimpleNamespace(
-                accounts=SimpleNamespace(create=self._account, retrieve=self._retrieve),
+                accounts=SimpleNamespace(create=self._account, retrieve=self._retrieve, update=self._update),
                 account_links=SimpleNamespace(create=self._link),
             )
         )
@@ -150,6 +150,19 @@ class FakeClient:
         """
         self._call("account", params)
         return SimpleNamespace(id=ACCOUNT)
+
+    def _update(self, account: str, params: dict[str, Any]) -> SimpleNamespace:
+        """Answer an account update.
+
+        Args:
+            account: The account.
+            params: The request parameters.
+
+        Returns:
+            The account.
+        """
+        self._call("update", account, params)
+        return SimpleNamespace(id=account)
 
     def _retrieve(self, account: str, params: dict[str, Any]) -> SimpleNamespace:
         """Answer an account retrieval.
@@ -341,6 +354,13 @@ def test_a_new_account_lets_stripe_collect_fees_and_carry_losses() -> None:
     )
 
 
+def test_a_rename_changes_only_the_display_name() -> None:
+    """The new name is sent as the account's display name and nothing else."""
+    client = FakeClient()
+    provider(client).rename_account(ACCOUNT, "Fade & Co")
+    assert client.calls == [("update", (ACCOUNT, {"display_name": "Fade & Co"}))]
+
+
 def test_the_sign_up_link_and_readiness_check() -> None:
     """The link is for onboarding the merchant configuration; readiness means card payments are active."""
     client = FakeClient()
@@ -355,7 +375,7 @@ def test_the_sign_up_link_and_readiness_check() -> None:
     assert provider(FakeClient(card_status="pending")).can_take_payments(ACCOUNT) is False
 
 
-@pytest.mark.parametrize("call", ["checkout", "account", "link", "ready"])
+@pytest.mark.parametrize("call", ["checkout", "account", "rename", "link", "ready"])
 def test_stripe_failures_become_the_boundary_error(call: str) -> None:
     """Any Stripe error surfaces as ProviderUnavailableError with no detail from Stripe."""
     failure = stripe.APIConnectionError("network down sk_test_secret")  # type: ignore[no-untyped-call]
@@ -365,6 +385,8 @@ def test_stripe_failures_become_the_boundary_error(call: str) -> None:
             adapter.start_checkout(ORDER)
         elif call == "account":
             adapter.create_account("Fade & Co", None, "GBP")
+        elif call == "rename":
+            adapter.rename_account(ACCOUNT, "Fade & Co")
         elif call == "link":
             adapter.onboarding_url(ACCOUNT, "https://a", "https://b")
         else:

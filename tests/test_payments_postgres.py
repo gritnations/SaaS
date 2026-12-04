@@ -50,16 +50,20 @@ class FakeProvider:
         live: Never live.
         orders: Every checkout order received.
         created: Every account created.
+        renamed: Every ``(account, name)`` rename asked for.
         ready: The readiness answer.
         fail_checkout: Whether starting a checkout fails.
+        fail_rename: Whether renaming an account fails.
     """
 
     name: str = "stripe"
     live: bool = False
     orders: list[CheckoutOrder] = field(default_factory=list)
     created: list[str] = field(default_factory=list)
+    renamed: list[tuple[str, str]] = field(default_factory=list)
     ready: bool = True
     fail_checkout: bool = False
+    fail_rename: bool = False
 
     def create_account(self, business_name: str, contact_email: str | None, currency: str) -> str:
         """Create an account.
@@ -87,6 +91,20 @@ class FakeProvider:
             The link.
         """
         return f"https://connect.example.com/{account_id}"
+
+    def rename_account(self, account_id: str, business_name: str) -> None:
+        """Record a rename, or fail as configured.
+
+        Args:
+            account_id: The account.
+            business_name: The new name.
+
+        Raises:
+            ProviderUnavailableError: If :attr:`fail_rename` is set.
+        """
+        self.renamed.append((account_id, business_name))
+        if self.fail_rename:
+            raise ProviderUnavailableError("Stripe could not rename account.")
 
     def can_take_payments(self, account_id: str) -> bool:
         """Report readiness.

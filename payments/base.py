@@ -466,6 +466,18 @@ class AccountPayments(Protocol):
         """
         ...
 
+    def rename_account(self, account_id: str, business_name: str) -> None:
+        """Give the account the business's new name, the name customers see when they pay.
+
+        Args:
+            account_id: The account.
+            business_name: The business's name, already checked by :func:`contracts.clean_business_name`.
+
+        Raises:
+            ProviderUnavailableError: If the provider could not change it.
+        """
+        ...
+
     def onboarding_url(self, account_id: str, return_url: str, refresh_url: str) -> str:
         """Get a single-use link where the business completes its sign-up with the provider.
 
