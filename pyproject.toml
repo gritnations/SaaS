@@ -10,6 +10,31 @@ dependencies = [
     "psycopg-pool==3.3.3",
     "PyJWT[crypto]==2.15.1",
     "stripe==15.6.0",
+    # Everything below is installed by the packages above and not imported directly. The host installs from
+    # this file, so each is pinned to its version in requirements.txt, the set CI tests: a newer release once
+    # broke every request (opentelemetry-api 1.46.0 refused a call FastAPI makes). tests/test_pins.py keeps
+    # this list and requirements.txt the same.
+    "annotated-doc==0.0.5",
+    "annotated-types==0.8.0",
+    "anyio==4.15.1",
+    "certifi==2026.10.19",
+    "cffi==2.1.1",
+    "charset-normalizer==3.5.2",
+    "click==8.5.0",
+    "cryptography==50.0.2",
+    "h11==0.16.0",
+    "idna==3.20",
+    "opentelemetry-api==1.45.2",
+    "psycopg-binary==3.3.6",
+    "pycparser==3.11",
+    "pydantic==2.13.5",
+    "pydantic_core==2.46.5",
+    "requests==2.34.2",
+    "starlette==1.7.0",
+    "typing-inspection==0.4.4",
+    "typing_extensions==4.16.0",
+    "tzdata==2026.5",
+    "urllib3==2.8.0",
 ]
 
 [project.optional-dependencies]
@@ -23,6 +48,7 @@ dev = [
 
 # Supported and CI-tested Python versions: 3.11, 3.12, 3.13 and 3.14.
 # The full pinned sets are in requirements.txt (runtime) and requirements-dev.txt (runtime + tooling).
+# The runtime dependencies above repeat requirements.txt exactly, because the host installs from this file.
 
 [tool.black]
 line-length = 120
