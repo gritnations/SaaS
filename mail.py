@@ -224,11 +224,12 @@ def sender_domain(environ: Mapping[str, str]) -> str:
     return match.group(1).lower() if match else "example.com"
 
 
-def mailer_from_environment(environ: Mapping[str, str]) -> Mailer | None:
+def mailer_from_environment(environ: Mapping[str, str], timeout_seconds: float = TIMEOUT_SECONDS) -> Mailer | None:
     """Build the mailer from the environment, or report that email is not configured.
 
     Args:
         environ: The mapping to read.
+        timeout_seconds: Network timeout per request.
 
     Returns:
         The mailer, or ``None`` when ``RESEND_API_KEY`` is absent.
@@ -242,4 +243,4 @@ def mailer_from_environment(environ: Mapping[str, str]) -> Mailer | None:
     sender = environ.get(FROM_ENV, "").strip()
     if not _SENDER_PATTERN.match(sender):
         raise MailConfigError(f"{FROM_ENV} must be an address such as Bookings <bookings@mail.example.com>.")
-    return ResendMailer(key, sender)
+    return ResendMailer(key, sender, timeout_seconds)

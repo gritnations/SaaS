@@ -31,6 +31,8 @@ Environment variables read:
     * ``STRIPE_BILLING_WEBHOOK_SECRET``: read by ``payments.stripe``. A secret. Paid plans can be chosen only
       when it is set as well.
     * ``REMINDERS_TOKEN``: the bearer token the clock sends to run reminders. A secret, at least 32 characters.
+    * ``ALERT_EMAIL``: optional. Where error alerts are emailed, through the same mailer; read by
+      ``api.alerts``. Without it no alerts are sent.
 
 Constraints:
     * Importing this module and calling :func:`create_api` perform no network I/O.
@@ -40,6 +42,7 @@ Constraints:
 import hmac
 import logging
 import os
+import urllib.parse
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Annotated, Protocol
 
@@ -52,6 +55,7 @@ from api import look as look_routes
 from api import manage as manage_routes
 from api import owner as owner_routes
 from api import team as team_routes
+from api.alerts import install_alerts
 from api.auth import TokenVerifier, verifier_from_environment
 from api.booking import build_router
 from api.metrics import Metrics
@@ -347,10 +351,13 @@ def create_api(
         api.auth.AuthConfigError: If ``SUPABASE_URL`` is set but invalid.
         mail.MailConfigError: If ``RESEND_API_KEY`` is set without a valid ``EMAIL_FROM``.
         booking.notify.NotifyConfigError: If ``PUBLIC_SITE_URL`` is set but invalid.
+        api.alerts.AlertConfigError: If ``ALERT_EMAIL`` is set but is not an email address.
         payments.stripe.StripeConfigError: If the Stripe settings are incomplete, live or malformed.
     """
     env = os.environ if environ is None else environ
     environment = resolve_environment(env)
+    site_host = urllib.parse.urlparse(env.get(SITE_URL_ENV, "").strip()).hostname
+    install_alerts(env, f"{environment} {site_host}" if site_host else environment, mailer_from_environment)
     metrics_token = resolve_metrics_token(env)
     reminders_token = resolve_metrics_token(env, REMINDERS_TOKEN_ENV)
     if env.get(PAGES_URL_ENV, "").strip() and site_url_from_environment(env) is None:
