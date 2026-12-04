@@ -20,6 +20,7 @@ from booking.notify import (
     invitation_message,
     manage_url,
     owner_message,
+    sentence_end,
     site_url_from_environment,
     when_text,
 )
@@ -67,7 +68,33 @@ def test_manage_link_carries_the_code_after_the_hash() -> None:
 
 def test_times_are_shown_in_the_business_time_zone() -> None:
     """08:30 UTC in July is 09:30 in London."""
-    assert when_text(BASE) == "Tue 7 Jul 2026, 09:30 to 10:00 (UK time)"
+    assert when_text(BASE) == "Tue 7 Jul 2026, 9:30 to 10:00 am (UK time)"
+
+
+@pytest.mark.parametrize(
+    ("name", "sentence"),
+    [("Example Advisory", "Example Advisory."), ("Example Ltd.", "Example Ltd."), ("Go!", "Go!")],
+)
+def test_sentence_end_adds_a_full_stop_only_when_the_name_has_none(name: str, sentence: str) -> None:
+    """A name that already ends in a full stop, such as a company's "Ltd.", does not get a second one."""
+    assert sentence_end(name) == sentence
+
+
+def test_a_business_name_ending_in_a_full_stop_is_not_doubled() -> None:
+    """The customer and business emails end the sentence once after "Ltd."."""
+    context = replace(BASE, business_name="Example Ltd.")
+    for message in (customer_message(context), owner_message(context)):
+        assert message is not None
+        assert "Ltd.." not in message.text and "Ltd.." not in message.html
+
+
+def test_owner_email_leaves_out_an_empty_phone_and_note() -> None:
+    """A customer who gave no phone or note has no empty rows in the business's email."""
+    message = owner_message(replace(BASE, customer_phone=None, customer_note=None))
+    assert message is not None
+    assert "Phone" not in message.text and "Note" not in message.text
+    assert "Phone" not in message.html and "Note" not in message.html
+    assert "Email: customer@example.com" in message.text
 
 
 def test_customer_confirmation_has_details_link_and_calendar_file() -> None:

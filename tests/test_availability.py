@@ -14,12 +14,14 @@ from booking.availability import (
     Block,
     Slot,
     booking_window,
+    clock_text,
     day_slots,
     intervals_overlap,
     local_datetime,
     normalize_break,
     session_label,
     slot_starts,
+    time_range_text,
     time_to_minutes,
     weekday_index,
 )
@@ -131,11 +133,25 @@ def test_invalid_break_values_count_as_no_break(value: object) -> None:
 
 @pytest.mark.parametrize(
     ("start", "duration", "label"),
-    [(9 * 60, 60, "9:00 – 10:00 AM"), (11 * 60 + 30, 60, "11:30 AM – 12:30 PM"), (14 * 60, 45, "2:00 – 2:45 PM")],
+    [(9 * 60, 60, "9:00 to 10:00 am"), (11 * 60 + 30, 60, "11:30 am to 12:30 pm"), (14 * 60, 45, "2:00 to 2:45 pm")],
 )
 def test_session_labels(start: int, duration: int, label: str) -> None:
     """Labels show the session, with the suffix once unless it crosses noon."""
     assert session_label(start, duration) == label
+
+
+@pytest.mark.parametrize(
+    ("minutes", "text"),
+    [(0, "12:00 am"), (9 * 60 + 5, "9:05 am"), (12 * 60, "12:00 pm"), (13 * 60 + 15, "1:15 pm"), (24 * 60, "12:00 am")],
+)
+def test_clock_text_uses_the_12_hour_clock(minutes: int, text: str) -> None:
+    """Midnight and noon read as 12, single-digit hours have no leading zero, and am/pm are lower case."""
+    assert clock_text(minutes) == text
+
+
+def test_a_range_that_ends_at_midnight_names_both_suffixes() -> None:
+    """A late session ending at midnight crosses from pm to am, so both are shown."""
+    assert time_range_text(23 * 60 + 30, 24 * 60) == "11:30 pm to 12:00 am"
 
 
 def test_overlap_is_half_open() -> None:

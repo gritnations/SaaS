@@ -463,7 +463,7 @@ body.app {
 
 .bk-row {
   display: grid;
-  grid-template-columns: 56px minmax(0, 1fr);
+  grid-template-columns: 72px minmax(0, 1fr);
   gap: 6px 14px;
   align-items: center;
   padding: 12px 20px;

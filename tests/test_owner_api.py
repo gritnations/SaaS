@@ -456,8 +456,8 @@ class FakeOwners:
         first = datetime(2026, 10, 20, 8, 0, tzinfo=UTC)
         later = datetime(2026, 10, 20, 9, 0, tzinfo=UTC)
         slots = [
-            Slot(time="09:00", label="9:00 – 9:30 AM", starts_at=first, ends_at=first, available=True),
-            Slot(time="10:00", label="10:00 – 10:30 AM", starts_at=later, ends_at=later, available=False),
+            Slot(time="09:00", label="9:00 to 9:30 am", starts_at=first, ends_at=first, available=True),
+            Slot(time="10:00", label="10:00 to 10:30 am", starts_at=later, ends_at=later, available=False),
         ]
         return (
             BUSINESS.model_copy(update={"payment_options": ("venue", "online")}),
@@ -605,7 +605,7 @@ def test_bookings_show_customer_details_in_local_time() -> None:
     assert response.status_code == 200
     item = response.json()["bookings"][0]
     assert item["reference"] == "ZA2JBN2C5B"
-    assert (item["date"], item["time"], item["label"]) == ("2026-10-20", "09:30", "9:30 – 10:00 AM")
+    assert (item["date"], item["time"], item["label"]) == ("2026-10-20", "09:30", "9:30 to 10:00 am")
     assert item["customer_email"] == "customer@example.com"
     assert item["starts_at"] == "2026-10-20T09:30:00+01:00"
 
@@ -1134,8 +1134,8 @@ def test_open_times_list_each_session_without_internal_ids() -> None:
             {
                 "date": "2026-10-20",
                 "slots": [
-                    {"time": "09:00", "label": "9:00 – 9:30 AM", "available": True},
-                    {"time": "10:00", "label": "10:00 – 10:30 AM", "available": False},
+                    {"time": "09:00", "label": "9:00 to 9:30 am", "available": True},
+                    {"time": "10:00", "label": "10:00 to 10:30 am", "available": False},
                 ],
             }
         ],

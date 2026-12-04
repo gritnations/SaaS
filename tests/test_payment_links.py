@@ -73,7 +73,7 @@ def test_the_payment_link_email_carries_the_link_price_and_deadline() -> None:
     assert message.reply_to == "desk@example.com"
     assert "Pay now: https://checkout.example.com/c/pay_123" in message.text
     assert "To pay: £25.00" in message.text
-    assert "Pay by: Thu 3 Dec 2026, 12:04" in message.text
+    assert "Pay by: Thu 3 Dec 2026, 12:04 pm\n" in message.text
     assert "<b>Customer</b>" not in message.html and "&lt;b&gt;" in message.html
     assert message.attachments == ()
 
@@ -85,7 +85,10 @@ def test_the_release_emails_tell_the_customer_and_name_who_sent_the_link() -> No
     assert found["customer"].to == "pat@example.com" and "released" in found["customer"].text
     assert found["owner"].to == "desk@example.com"
     assert "Link sent by: Sam Staff" in found["owner"].text
+    assert "Phone" not in found["owner"].text, "a customer with no phone has no empty Phone row"
     assert found["owner"].reply_to == "pat@example.com"
+    unnamed = dict(released_messages(context().model_copy(update={"payment_link_by": None})))
+    assert "Link sent by" not in unnamed["owner"].text
 
 
 def test_no_business_email_without_a_contact_address() -> None:

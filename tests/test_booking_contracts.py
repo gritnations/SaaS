@@ -46,7 +46,7 @@ BUSINESS = Business(
 SERVICE = Service(id="internal-service-id", slug="intro", name="Introductory call", duration_minutes=30, price_minor=0)
 SLOT = Slot(
     "09:00",
-    "9:00 – 9:30 AM",
+    "9:00 to 9:30 am",
     datetime(2026, 11, 3, 9, 0, tzinfo=LONDON),
     datetime(2026, 11, 3, 9, 30, tzinfo=LONDON),
     True,

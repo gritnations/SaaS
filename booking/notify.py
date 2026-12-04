@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from booking.availability import clock_text, time_range_text
 from booking.links import CustomerLinks, as_links
 from contracts import (
     SITE_URL_PATTERN,
@@ -114,7 +115,7 @@ def trial_message(context: TrialContext) -> Message:
         The message.
     """
     local = context.ends_at.astimezone(ZoneInfo(context.time_zone))
-    ends = f"{local.day} {local:%B %Y} at {local:%H:%M}"
+    ends = f"{local.day} {local:%B %Y} at {clock_text(_minutes(local))}"
     plan = context.plan_name
     keep = f"Choose {plan} on your Plan page, {context.price} a month"
     if context.kind == "started":
@@ -301,13 +302,38 @@ def when_text(context: Context) -> str:
         context: The event.
 
     Returns:
-        Text such as ``Tue 3 Nov 2026, 09:00 to 09:30 (UK time)``.
+        Text such as ``Tue 3 Nov 2026, 9:00 to 9:30 am (UK time)``.
     """
     zone = ZoneInfo(context.time_zone)
     start = context.starts_at.astimezone(zone)
     end = context.ends_at.astimezone(zone)
     label = "UK time" if context.time_zone == "Europe/London" else context.time_zone
-    return f"{start:%a} {start.day} {start:%b %Y}, {start:%H:%M} to {end:%H:%M} ({label})"
+    times = time_range_text(_minutes(start), _minutes(end))
+    return f"{start:%a} {start.day} {start:%b %Y}, {times} ({label})"
+
+
+def _minutes(moment: datetime) -> int:
+    """Read a local time of day as minutes since midnight.
+
+    Args:
+        moment: A time already in the business's time zone.
+
+    Returns:
+        The minutes since midnight.
+    """
+    return moment.hour * 60 + moment.minute
+
+
+def sentence_end(name: str) -> str:
+    """End a sentence with a name without doubling its own full stop.
+
+    Args:
+        name: A name that may already end in punctuation, such as ``Example Ltd.``.
+
+    Returns:
+        The name followed by a full stop, unless it already ends with ``.``, ``!`` or ``?``.
+    """
+    return name if name.endswith((".", "!", "?")) else f"{name}."
 
 
 def _ics_text(value: str) -> str:
@@ -372,6 +398,18 @@ def subject_line(text: str) -> str:
     if not has_controls(text):
         return text
     return "".join(" " if has_controls(char) else char for char in text)
+
+
+def _filled(rows: list[tuple[str, str | None]]) -> list[tuple[str, str]]:
+    """Leave out the rows that have nothing to show.
+
+    Args:
+        rows: Label and value pairs; an optional value may be ``None`` or empty.
+
+    Returns:
+        Only the rows with a value.
+    """
+    return [(label, value) for label, value in rows if value]
 
 
 def _rows_html(rows: list[tuple[str, str]]) -> str:
@@ -474,7 +512,7 @@ def invitation_message(context: InviteContext) -> Message:
     local = context.expires_at.astimezone(ZoneInfo(context.time_zone))
     expires = f"{local.day} {local:%B %Y}"
     title = f"{context.business_name} has invited you to join its team"
-    intro = f"Hello {context.invitee_name}, you can help run bookings for {context.business_name}."
+    intro = f"Hello {context.invitee_name}, you can help run bookings for {sentence_end(context.business_name)}"
     rows = [("Link works until", expires)]
     link = ("Accept the invitation", context.join_url)
     footer = (
@@ -525,7 +563,7 @@ def customer_message(context: Context, sender_domain: str = "example.com") -> Me
     footer = (
         "Use the button to move or cancel. Keep this email private: anyone with the link can change the booking."
         if link
-        else f"Questions? Reply to this email to reach {context.business_name}."
+        else f"Questions? Reply to this email to reach {sentence_end(context.business_name)}"
     )
     return Message(
         to=context.customer_email,
@@ -561,10 +599,12 @@ def reminder_message(context: Context) -> Message:
     if context.reminder_note:
         rows.append((f"Note from {context.business_name}", context.reminder_note))
     title = "See you soon"
-    intro = f"Hello {context.customer_name}, this is a reminder of your booking with {context.business_name}."
+    intro = (
+        f"Hello {context.customer_name}, this is a reminder of your booking with {sentence_end(context.business_name)}"
+    )
     footer = (
         "To move or cancel, use the link in your confirmation email. "
-        f"Questions? Reply to this email to reach {context.business_name}."
+        f"Questions? Reply to this email to reach {sentence_end(context.business_name)}"
     )
     return Message(
         to=context.customer_email,
@@ -594,7 +634,7 @@ def payment_link_message(context: Context, checkout_url: str) -> Message:
     if context.hold_expires_at is not None:
         zone = ZoneInfo(context.time_zone)
         until = context.hold_expires_at.astimezone(zone)
-        rows.append(("Pay by", f"{until:%a} {until.day} {until:%b %Y}, {until:%H:%M}"))
+        rows.append(("Pay by", f"{until:%a} {until.day} {until:%b %Y}, {clock_text(_minutes(until))}"))
     title = "Pay to confirm your booking"
     intro = (
         f"Hello {context.customer_name}, {context.business_name} has booked this for you. "
@@ -603,7 +643,7 @@ def payment_link_message(context: Context, checkout_url: str) -> Message:
     link = ("Pay now", checkout_url)
     footer = (
         "If it isn't paid by then, the time is released. "
-        f"Questions? Reply to this email to reach {context.business_name}."
+        f"Questions? Reply to this email to reach {sentence_end(context.business_name)}"
     )
     return Message(
         to=context.customer_email,
@@ -629,7 +669,7 @@ def released_messages(context: Context) -> list[tuple[str, Message]]:
         f"Hello {context.customer_name}, the payment for your booking with {context.business_name} wasn't made in "
         "time, so the time has been released."
     )
-    footer = f"To book again, reply to this email to reach {context.business_name}."
+    footer = f"To book again, reply to this email to reach {sentence_end(context.business_name)}"
     found = [
         (
             "customer",
@@ -643,12 +683,14 @@ def released_messages(context: Context) -> list[tuple[str, Message]]:
         )
     ]
     if context.contact_email:
-        details = rows + [
-            ("Customer", context.customer_name),
-            ("Email", context.customer_email),
-            ("Phone", context.customer_phone or "-"),
-            ("Link sent by", context.payment_link_by or "-"),
-        ]
+        details = rows + _filled(
+            [
+                ("Customer", context.customer_name),
+                ("Email", context.customer_email),
+                ("Phone", context.customer_phone),
+                ("Link sent by", context.payment_link_by),
+            ]
+        )
         heading = f"Payment link not paid: {context.customer_name}"
         lead = "The payment link wasn't paid in time, so this time is free again. The customer has been told."
         closing = "Reply to this email to contact the customer."
@@ -682,15 +724,17 @@ def owner_message(context: Context) -> Message | None:
     if context.kind == "confirmed" and context.added_by_owner:
         return None
     verb = {"confirmed": "New booking", "cancelled": "Booking cancelled", "moved": "Booking moved"}[context.kind]
-    rows = [
-        ("Service", context.service_name),
-        ("When", when_text(context)),
-        ("Reference", context.reference),
-        ("Customer", context.customer_name),
-        ("Email", context.customer_email),
-        ("Phone", context.customer_phone or "-"),
-        ("Note", context.customer_note or "-"),
-    ]
+    rows = _filled(
+        [
+            ("Service", context.service_name),
+            ("When", when_text(context)),
+            ("Reference", context.reference),
+            ("Customer", context.customer_name),
+            ("Email", context.customer_email),
+            ("Phone", context.customer_phone),
+            ("Note", context.customer_note),
+        ]
+    )
     venue = payment_row(context)
     if venue and context.kind != "cancelled":
         rows.append(venue)
@@ -702,7 +746,7 @@ def owner_message(context: Context) -> Message | None:
     if context.kind == "confirmed" and context.added_by_name:
         rows.append(("Added by", context.added_by_name))
     title = f"{verb}: {context.customer_name}"
-    intro = f"{verb} for {context.business_name}."
+    intro = f"{verb} for {sentence_end(context.business_name)}"
     footer = "Reply to this email to contact the customer."
     return Message(
         to=context.contact_email,

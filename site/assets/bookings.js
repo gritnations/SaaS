@@ -2,7 +2,7 @@
 // and moving bookings.
 // All text reaches the page through textContent.
 
-import { addDays, dateParts, el, fill, money, today } from "./gn.js";
+import { addDays, clock, clockAt, dateParts, el, fill, money, today } from "./gn.js";
 import { addBookingForm, mayAddBookings, moveStep } from "./add-booking.js";
 import { bookingChip, notice, owner, publicBusiness, startOwnerPage } from "./owner.js";
 
@@ -28,17 +28,16 @@ const search = { query: "", bookings: [], understood: [], more: false, open: "",
 /**
  * Format an instant in the business's time zone.
  * @param {string} iso An ISO 8601 instant.
- * @returns {string} For example "Mon 26 Oct, 14:15".
+ * @returns {string} For example "Mon 26 Oct, 2:15 pm".
  */
 function when(iso) {
-  return new Intl.DateTimeFormat("en-GB", {
+  const day = new Intl.DateTimeFormat("en-GB", {
     timeZone: data.zone,
     weekday: "short",
     day: "numeric",
     month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(iso));
+  });
+  return `${day.format(new Date(iso))}, ${clockAt(iso, data.zone)}`;
 }
 
 /**
@@ -147,7 +146,7 @@ function row(b, view, redraw) {
   const button = el(
     "button",
     { type: "button", class: "bk-row as-button", "aria-expanded": String(open), "data-ref": b.reference },
-    el("span", { class: "bk-time" }, b.time),
+    el("span", { class: "bk-time" }, clock(b.time)),
     el("span", { class: "who" }, el("strong", {}, b.customer_name), el("span", {}, b.service_name)),
     el("span", { class: "meta" }, bookingChip(b, data.currency), el("span", { class: "ref" }, b.reference)),
   );

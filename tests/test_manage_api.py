@@ -156,7 +156,7 @@ def test_view_returns_the_booking_in_local_time_with_its_rules() -> None:
     response = client_for(manage).post(f"{PATH}/manage", json={"token": TOKEN})
     assert response.status_code == 200
     body = response.json()
-    assert (body["date"], body["time"], body["label"]) == ("2026-11-03", "09:00", "9:00 – 9:30 AM")
+    assert (body["date"], body["time"], body["label"]) == ("2026-11-03", "09:00", "9:00 to 9:30 am")
     assert body["can_cancel"] is True and body["business_name"] == "Example Advisory"
     assert manage.calls == [("view", ("example", "ZA2JBN2C5B", TOKEN))]
     assert "internal" not in response.text

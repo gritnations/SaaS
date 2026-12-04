@@ -99,17 +99,47 @@ def time_to_minutes(value: str) -> int | None:
 
 
 def _twelve_hour(minutes: int) -> tuple[str, str]:
-    """Split minutes since midnight into a 12-hour clock text and its AM/PM suffix.
+    """Split minutes since midnight into a 12-hour clock text and its am/pm suffix.
 
     Args:
         minutes: Minutes since midnight. Values past midnight wrap.
 
     Returns:
-        ``(text, suffix)``, such as ``("9:00", "AM")``.
+        ``(text, suffix)``, such as ``("9:00", "am")``.
     """
     hour24 = (minutes // 60) % 24
     hour12 = hour24 % 12 or 12
-    return f"{hour12}:{minutes % 60:02d}", "AM" if hour24 < 12 else "PM"
+    return f"{hour12}:{minutes % 60:02d}", "am" if hour24 < 12 else "pm"
+
+
+def clock_text(minutes: int) -> str:
+    """Write a time of day as people read it in the UK.
+
+    Args:
+        minutes: Minutes since midnight. Values past midnight wrap.
+
+    Returns:
+        Text such as ``9:30 am`` or ``12:15 pm``.
+    """
+    text, suffix = _twelve_hour(minutes)
+    return f"{text} {suffix}"
+
+
+def time_range_text(start: int, end: int) -> str:
+    """Write a span of time as people read it in the UK.
+
+    Args:
+        start: Start, in minutes since midnight.
+        end: End, in minutes since midnight. Values past midnight wrap.
+
+    Returns:
+        ``9:00 to 10:00 am`` when both ends share a suffix, otherwise ``11:30 am to 12:30 pm``.
+    """
+    start_text, start_suffix = _twelve_hour(start)
+    end_text, end_suffix = _twelve_hour(end)
+    if start_suffix == end_suffix:
+        return f"{start_text} to {end_text} {end_suffix}"
+    return f"{start_text} {start_suffix} to {end_text} {end_suffix}"
 
 
 def session_label(start: int, duration: int) -> str:
@@ -120,13 +150,9 @@ def session_label(start: int, duration: int) -> str:
         duration: Length in minutes.
 
     Returns:
-        ``9:00 – 10:00 AM`` when both ends share a suffix, otherwise ``11:30 AM – 12:30 PM``.
+        ``9:00 to 10:00 am`` when both ends share a suffix, otherwise ``11:30 am to 12:30 pm``.
     """
-    start_text, start_suffix = _twelve_hour(start)
-    end_text, end_suffix = _twelve_hour(start + duration)
-    if start_suffix == end_suffix:
-        return f"{start_text} – {end_text} {end_suffix}"
-    return f"{start_text} {start_suffix} – {end_text} {end_suffix}"
+    return time_range_text(start, start + duration)
 
 
 def slot_starts(blocks: Iterable[Block], duration: int, break_minutes: int) -> list[int]:
