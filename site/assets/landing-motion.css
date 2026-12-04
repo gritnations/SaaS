@@ -97,6 +97,7 @@
 .ln-beam {
   position: absolute;
   inset: -60%;
+  pointer-events: none;
   background: conic-gradient(
     from 0deg,
     transparent 0 70%,
