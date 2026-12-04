@@ -253,10 +253,26 @@ function wireShare() {
   });
 }
 
+/**
+ * Replace the bookings list with a message and a button that loads the page again.
+ * @param {string} message What went wrong.
+ */
+function showLoadFailure(message) {
+  const retry = el("button", { type: "button", class: "btn small" }, "Retry");
+  retry.addEventListener("click", () => location.reload());
+  fill(input("bk-list"), el("div", { class: "pad" }, el("p", { class: "muted" }, message), retry));
+}
+
 /** Load everything and draw the page. */
 async function start() {
   const page = await startOwnerPage("today");
-  if (!page) return;
+  if (!page) {
+    // The page is leaving, or the shared frame has already said why it stopped. Either way the bookings will
+    // not load, so the "Loading bookings…" text must not stay on screen.
+    if (input("app-msg").hidden) fill(input("bk-list"));
+    else showLoadFailure("Bookings couldn't load.");
+    return;
+  }
   data.slug = page.slug;
   data.name = page.business.name;
   data.staff = page.role === "staff";
@@ -289,7 +305,7 @@ async function start() {
     showBookings();
     if (!data.staff) showWeek(monday);
   } else {
-    fill(input("bk-list"), el("p", { class: "pad muted" }, "Bookings couldn't load. Refresh the page to try again."));
+    showLoadFailure("Bookings couldn't load. Check your connection and try again.");
   }
   await setupLoaded;
 }
