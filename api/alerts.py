@@ -3,7 +3,8 @@
 A logging handler on the root logger turns each error-level record into a short email to one address, set by
 ``ALERT_EMAIL``. Without it, or without a mailer, nothing is installed. The same error (the same logger and
 message template) is emailed at most once per :data:`REPEAT_SECONDS`, and at most :data:`DAILY_CAP` alerts go
-out per UTC day. Both limits are kept in memory, so each running copy of the server counts its own.
+out per UTC day. An alert that fails to send still counts towards the day, but the same error may try again after
+:data:`RETRY_SECONDS`, so a short mail outage neither loses the alert for long nor slows every failing request. Both limits are kept in memory, so each running copy of the server counts its own.
 
 The email carries the logger name, the formatted message, the time and where it came from. Log messages in the
 platform are written without secrets or customer details, and the traceback is never included. Sending is
@@ -16,7 +17,7 @@ import html
 import logging
 import threading
 from collections.abc import Callable, Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -27,6 +28,9 @@ ALERT_EMAIL_ENV = "ALERT_EMAIL"
 
 REPEAT_SECONDS = 30 * 60
 """The shortest time between two alerts for the same error."""
+
+RETRY_SECONDS = 5 * 60
+"""The shortest time before the same error tries again after its alert failed to send."""
 
 DAILY_CAP = 20
 """The most alerts sent per UTC day by one running copy of the server."""
@@ -113,6 +117,18 @@ class AlertHandler(logging.Handler):
             self._sent_today += 1
             return True
 
+    def _retry_sooner(self, key: tuple[str, str], failed_at: datetime) -> None:
+        """Let an error whose alert failed to send try again after :data:`RETRY_SECONDS`.
+
+        The attempt still counts towards the day's cap.
+
+        Args:
+            key: The error's logger name and message template.
+            failed_at: When the attempt was made.
+        """
+        with self._guard:
+            self._last_sent[key] = failed_at - timedelta(seconds=REPEAT_SECONDS - RETRY_SECONDS)
+
     def emit(self, record: logging.LogRecord) -> None:
         """Email the record if the limits allow it. Never raises and never logs.
 
@@ -141,7 +157,7 @@ class AlertHandler(logging.Handler):
             )
             self._mailer.send(message)
         except (MailError, ValidationError, OSError):
-            pass
+            self._retry_sooner((record.name, str(record.msg)), now)
         finally:
             self._local.sending = False
 

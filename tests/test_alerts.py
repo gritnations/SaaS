@@ -9,6 +9,7 @@ import pytest
 from api.alerts import (
     DAILY_CAP,
     REPEAT_SECONDS,
+    RETRY_SECONDS,
     AlertConfigError,
     AlertHandler,
     alert_address,
@@ -162,6 +163,22 @@ def test_a_send_failure_is_swallowed(logger: logging.Logger) -> None:
     attach(logger, mailer, Clock())
     logger.error("database is not configured")
     assert mailer.sent == []
+
+
+def test_a_failed_send_tries_again_after_the_retry_wait(logger: logging.Logger) -> None:
+    """After a failed send the same error waits only the retry time, not the full repeat window."""
+    mailer, clock = FakeMailer(fail=True), Clock()
+    attach(logger, mailer, clock)
+    logger.error("database is not configured")
+    mailer.fail = False
+    clock.now += timedelta(seconds=RETRY_SECONDS - 1)
+    logger.error("database is not configured")
+    assert mailer.sent == []
+    clock.now += timedelta(seconds=1)
+    logger.error("database is not configured")
+    assert len(mailer.sent) == 1
+    logger.error("database is not configured")
+    assert len(mailer.sent) == 1
 
 
 def test_the_alert_address_is_optional_and_checked() -> None:
