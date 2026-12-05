@@ -21,6 +21,8 @@ from booking.notify import (
     late_payment_messages,
     manage_url,
     owner_message,
+    payment_row,
+    reminder_message,
     sender_name,
     sentence_end,
     site_url_from_environment,
@@ -313,3 +315,68 @@ def test_customer_emails_show_the_business_as_the_sender_and_owner_emails_do_not
 def test_the_sender_name_is_cleaned_so_the_email_is_still_sent(stored: str, shown: str | None) -> None:
     """A stored name from before the text rules never stops an email: control characters become spaces."""
     assert sender_name(stored) == shown
+
+
+def test_every_email_has_a_head_naming_its_character_set_and_title() -> None:
+    """A plain browser or strict mail client reads "£" correctly, and the title is escaped like the heading."""
+    invite = invitation_message(INVITE)
+    owner = owner_message(BASE)
+    assert owner is not None
+    for message in (customer_message(BASE), owner, invite):
+        assert message.html.startswith('<!doctype html><html lang="en"><head><meta charset="utf-8">')
+        assert "<title>" in message.html and "</head><body" in message.html
+    assert "<title>New booking: Sample &lt;script&gt;" in owner.html
+
+
+def test_customer_and_business_emails_say_who_sent_them_and_why() -> None:
+    """The sender line closes both versions of each email, naming the platform and the business."""
+    customer = customer_message(BASE)
+    owner = owner_message(BASE)
+    assert owner is not None
+    customer_line = "Sent by GritNations for Example Advisory, because a booking was made with them."
+    owner_line = "Sent by GritNations because Example Advisory gets its booking emails at this address."
+    assert customer.text.endswith(customer_line + "\n") and customer_line in customer.html
+    assert owner.text.endswith(owner_line + "\n") and owner_line in owner.html
+    assert reminder_message(BASE).text.endswith(customer_line + "\n")
+
+
+def test_a_sender_line_naming_a_business_is_escaped_in_html() -> None:
+    """A business name with markup is shown as text in the sender line too."""
+    message = customer_message(replace(BASE, business_name="Example <b>Bold</b>"))
+    assert "<b>Bold</b>" not in message.html
+    assert "Sent by GritNations for Example &lt;b&gt;Bold&lt;/b&gt;" in message.html
+
+
+def test_a_booking_paid_online_shows_what_was_paid() -> None:
+    """The confirmation, reminder and business email all show the amount paid online."""
+    paid = replace(BASE, payment_status="paid", price_minor=2500)
+    owner = owner_message(paid)
+    assert owner is not None
+    for message in (customer_message(paid), reminder_message(paid), owner):
+        assert "Payment: Paid online: £25.00\n" in message.text
+        assert "Paid online: £25.00" in message.html
+
+
+@pytest.mark.parametrize(
+    ("change", "row"),
+    [
+        ({"payment_status": "paid", "price_minor": 2500}, ("Payment", "Paid online: £25.00")),
+        ({"payment_status": "at_venue", "price_minor": 2500}, ("Payment", "Pay at the venue: £25.00")),
+        ({"payment_status": "paid", "price_minor": 0}, None),
+        ({"payment_status": "awaiting", "price_minor": 2500}, None),
+        ({"payment_status": "refunded", "price_minor": 2500}, None),
+        ({"payment_status": "not_required", "price_minor": 0}, None),
+    ],
+)
+def test_the_payment_row_shows_only_how_a_priced_booking_is_paid(
+    change: dict[str, object], row: tuple[str, str] | None
+) -> None:
+    """Only a paid or pay-at-the-venue booking with a price gets a payment row."""
+    assert payment_row(replace(BASE, **change)) == row
+
+
+def test_a_cancelled_paid_booking_shows_the_refund_not_the_payment() -> None:
+    """Once cancelled and refunded, the customer sees the refund row and no "Paid online" row."""
+    message = customer_message(replace(BASE, kind="cancelled", payment_status="refunded", price_minor=2500))
+    assert "Paid online" not in message.text
+    assert "Refund: Your card payment of £25.00 has been refunded in full." in message.text
