@@ -11,8 +11,10 @@ idempotent, so a repeated notification changes nothing.
 State transitions of a paid booking:
     * ``pending_payment`` + paid -> ``confirmed`` (payment ``paid``), and the confirmation emails are sent
       with a new manage link.
-    * ``expired`` + paid -> ``confirmed`` if the time is still free; otherwise it stays ``expired`` with
-      payment ``paid``, is logged and is listed to the owner, who refunds it from their provider dashboard.
+    * ``expired`` + paid -> ``confirmed`` if the time is still free; otherwise it stays ``expired``, the payment is
+      refunded in full at once, after the change is saved, and its payment becomes ``refunded``. The customer and the
+      business are emailed. If the refund fails, the payment stays ``paid``, the booking is listed to the owner, the
+      failure is logged as an error and the business is emailed to refund it from their provider dashboard.
     * ``pending_payment`` + expired or failed -> ``expired``, releasing the time.
 
 Online payments need a plan that includes them (:func:`booking.service.online_payments_allowed`; every
@@ -23,6 +25,7 @@ counting until the plan includes it again.
 
 import logging
 import secrets
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Any, Protocol, get_args
@@ -31,6 +34,7 @@ import psycopg
 from psycopg import errors
 from pydantic import BaseModel, StringConstraints
 
+from booking.refunds import RefundUnavailableError, refund_paid_booking
 from booking.service import (
     MANAGE_TOKEN_BYTES,
     BookingError,
@@ -40,8 +44,14 @@ from booking.service import (
     online_payments_allowed,
 )
 from contracts import STRICT, ProviderName
-from payments.base import AccountPayments, BookingPaymentEvent, ProviderUnavailableError, SubscriptionEvent
-from postgres import Database
+from payments.base import (
+    AccountPayments,
+    BookingPaymentEvent,
+    BookingRefunds,
+    ProviderUnavailableError,
+    SubscriptionEvent,
+)
+from postgres import Database, DatabaseUnavailableError
 
 LOGGER = logging.getLogger(__name__)
 
@@ -80,6 +90,19 @@ _BOOKING_QUERY = (
     "SELECT b.id::text, b.reference, b.status, b.payment_status, b.price_minor, z.currency, z.payment_account_id "
     "FROM bookings b JOIN businesses z ON z.id = b.business_id "
 )
+
+
+class PaymentNotifier(BookingNotifier, Protocol):
+    """What the payment service needs to announce a change. It must never raise."""
+
+    def late_payment(self, booking_id: str, refunded: bool) -> None:
+        """Tell the customer and the business about a payment that arrived after its time was taken.
+
+        Args:
+            booking_id: The booking's internal identifier.
+            refunded: Whether the payment was refunded automatically. When it was not, only the business is told.
+        """
+        ...
 
 
 class PlanRequiredError(BookingError):
@@ -213,7 +236,8 @@ class PaymentService:
         database: Database,
         provider: AccountPayments,
         site_url: str,
-        notifier: BookingNotifier | None = None,
+        notifier: PaymentNotifier | None = None,
+        refunds: Mapping[str, BookingRefunds] | None = None,
     ) -> None:
         """Create the service. Performs no I/O.
 
@@ -222,11 +246,14 @@ class PaymentService:
             provider: The payment provider.
             site_url: The public site, without a trailing slash, that the provider sends owners back to.
             notifier: Sends the confirmation emails once a booking is paid. ``None`` sends nothing.
+            refunds: Refund adapters by gateway name, for a payment that arrived after its time was taken. ``None``
+                means none, so such a payment is left for the owner to refund.
         """
         self._database = database
         self._provider = provider
         self._site_url = site_url
         self._notifier = notifier
+        self._refunds = refunds
 
     @staticmethod
     def _member_business(
@@ -433,6 +460,7 @@ class PaymentService:
         if not event.checkout_id:
             return False
         token: str | None = None
+        late = False
         with self._database.connection() as connection:
             row = connection.execute(
                 _BOOKING_QUERY + "WHERE b.checkout_id = %s FOR UPDATE OF b", (event.checkout_id,)
@@ -465,7 +493,8 @@ class PaymentService:
             if event.amount_minor != price or event.currency != currency:
                 LOGGER.error("payment amount or currency does not match reference=%s", reference)
                 return False
-            if payment_status == "paid" or status not in ("pending_payment", "expired"):
+            if payment_status in ("paid", "refunded") or status not in ("pending_payment", "expired"):
+                # A late payment that was refunded stays expired with payment refunded: a repeat must not refund again.
                 return False
             token = secrets.token_hex(MANAGE_TOKEN_BYTES)
             try:
@@ -495,10 +524,7 @@ class PaymentService:
                         conflict.diag.constraint_name,
                     )
                     return False
-                LOGGER.error(
-                    "payment arrived after the hold ran out and the time was taken: refund reference=%s", reference
-                )
-                return True
+                late = True
             except errors.UniqueViolation as conflict:
                 # The savepoint is already rolled back. Retrying cannot succeed, so answer "nothing changed".
                 LOGGER.error(
@@ -508,7 +534,47 @@ class PaymentService:
                     conflict.diag.constraint_name,
                 )
                 return False
+        if late:
+            self._refund_late_payment(booking_id, reference, event)
+            return True
         LOGGER.info("booking paid and confirmed reference=%s", reference)
         if self._notifier is not None:
             self._notifier.booking_event("confirmed", booking_id, token)
         return True
+
+    def _refund_late_payment(self, booking_id: str, reference: str, event: BookingPaymentEvent) -> None:
+        """Refund in full a payment that arrived after its booking's time was taken, and tell both sides.
+
+        Called after the payment is saved, so a failed refund never undoes it. A refund that fails is logged as an
+        error and left to the business; the booking stays listed to the owner with its payment ``paid``.
+
+        Args:
+            booking_id: The booking.
+            reference: The booking reference, recorded on the refund.
+            event: The verified paid event, with the gateway, account and payment.
+        """
+        try:
+            refund_paid_booking(self._refunds, event.provider, event.account_id, event.payment_id, reference)
+        except (RefundUnavailableError, ProviderUnavailableError) as exc:
+            LOGGER.error(
+                "payment arrived after the hold ran out and the time was taken; automatic refund failed (%s): "
+                "refund it in the provider dashboard reference=%s",
+                type(exc).__name__,
+                reference,
+            )
+            refunded = False
+        else:
+            refunded = True
+            LOGGER.info("payment arrived after the time was taken and was refunded in full reference=%s", reference)
+            try:
+                with self._database.connection() as connection:
+                    connection.execute(
+                        "UPDATE bookings SET payment_status = 'refunded' "
+                        "WHERE id = %s AND status = 'expired' AND payment_status = 'paid'",
+                        (booking_id,),
+                    )
+            except DatabaseUnavailableError:
+                # The provider's refund notification marks it refunded later.
+                LOGGER.warning("late payment refunded but not yet marked refunded reference=%s", reference)
+        if self._notifier is not None:
+            self._notifier.late_payment(booking_id, refunded)
