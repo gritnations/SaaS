@@ -18,7 +18,7 @@ from typing import Any, cast
 
 import pytest
 import stripe
-from test_stripe import ACCOUNT, PAID_SESSION, SECRET, event, sign
+from test_stripe import ACCOUNT, PAID_SESSION, SECRET, account_event, event, sign
 
 from payments.base import (
     IgnoredEvent,
@@ -551,3 +551,10 @@ def test_a_failed_subscription_read_becomes_the_boundary_error(failure: Exceptio
     """Any other Stripe failure surfaces as ProviderUnavailableError, so the notification is retried."""
     with pytest.raises(ProviderUnavailableError):
         billing_provider(cast(Any, FakeSubscriptionClient(fail=failure))).subscription_state("sub_test_1")
+
+
+def test_an_account_change_is_trusted_only_on_the_businesses_secret() -> None:
+    """``account.updated`` signed with the billing secret is ignored; with the businesses' secret it is read."""
+    body = account_event()
+    assert billing_provider().parse_webhook(sign(body, BILLING_SECRET), body).status == "ignored"
+    assert billing_provider().parse_webhook(sign(body, SECRET), body).status == "account_updated"

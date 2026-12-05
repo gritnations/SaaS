@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from helpers import ORIGIN, TRUSTED_HOST, FakeDatabase
 from test_owner_api import GOOD, FakeOwners, FakeVerifier
-from test_stripe import PAID_SESSION, SECRET, event, sign
+from test_stripe import ACCOUNT, PAID_SESSION, SECRET, account_event, event, sign
 
 from api.main import create_api
 from booking.availability import Slot
@@ -185,6 +185,18 @@ class FakePayments:
         self._record("record", event)
         return True
 
+    def refresh_account(self, event: PaymentEvent) -> bool:
+        """Record the event and report that readiness changed.
+
+        Args:
+            event: The verified account event.
+
+        Returns:
+            ``True``.
+        """
+        self._record("refresh_account", event)
+        return True
+
 
 def client(payments: FakePayments | None = None, stripe: bool = True, **extra: Any) -> TestClient:
     """Build a test client around the full application.
@@ -353,3 +365,22 @@ def test_a_notification_that_needs_no_action_never_reaches_the_payment_service()
     assert response.status_code == 202
     assert response.json() == {"accepted": True, "provider": "stripe", "live": False, "recorded": False}
     assert payments.calls == []
+
+
+def test_a_verified_account_change_refreshes_the_business_readiness() -> None:
+    """A correctly signed ``account.updated`` reaches the payment service as an account event, not a booking one."""
+    payments = FakePayments()
+    body = account_event()
+    response = client(payments).post("/payments/stripe/webhook", content=body, headers=sign(body))
+    assert response.status_code == 202
+    assert response.json() == {"accepted": True, "provider": "stripe", "live": False, "recorded": True}
+    assert [name for name, _ in payments.calls] == ["refresh_account"]
+    assert payments.calls[0][1][0].account_id == ACCOUNT
+
+
+@pytest.mark.parametrize("failure", [ProviderUnavailableError("down"), DatabaseUnavailableError("down")])
+def test_an_account_change_is_retried_when_stripe_or_the_database_cannot_be_reached(failure: Exception) -> None:
+    """When the account's state cannot be read or saved, the answer is 503, so Stripe sends the notice again."""
+    body = account_event()
+    response = client(FakePayments(failure)).post("/payments/stripe/webhook", content=body, headers=sign(body))
+    assert response.status_code == 503

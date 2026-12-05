@@ -17,6 +17,12 @@ State transitions of a paid booking:
       failure is logged as an error and the business is emailed to refund it from their provider dashboard.
     * ``pending_payment`` + expired or failed -> ``expired``, releasing the time.
 
+Whether a business's payment account can take payments (``businesses.payments_enabled``) is read from the provider
+when the owner opens the Payments page and when the provider says the account changed. The business row is locked
+while the provider is asked, so two refreshes are applied one after the other. When the stored value changes, and
+only then, the owner is emailed once: card payments stopped, or started. The owner's choice to offer online payment
+is never changed by this; online payment is offered only while the account is ready.
+
 Online payments need a plan that includes them (:func:`booking.service.online_payments_allowed`; every
 plan, for now). When the plan rule is switched on, without
 one, a business cannot connect a payment account or switch online payment on, and an existing choice stops
@@ -45,6 +51,7 @@ from booking.service import (
 )
 from contracts import STRICT, ProviderName
 from payments.base import (
+    AccountEvent,
     AccountPayments,
     BookingPaymentEvent,
     BookingRefunds,
@@ -101,6 +108,16 @@ class PaymentNotifier(BookingNotifier, Protocol):
         Args:
             booking_id: The booking's internal identifier.
             refunded: Whether the payment was refunded automatically. When it was not, only the business is told.
+        """
+        ...
+
+    def payments_changed(self, business_id: str, ready: bool, payments_page: str) -> None:
+        """Tell the business's owner that its card payments stopped or started.
+
+        Args:
+            business_id: The business.
+            ready: ``True`` when card payments started, ``False`` when they stopped.
+            payments_page: The owner's Payments page, for the email's button.
         """
         ...
 
@@ -227,6 +244,17 @@ class PaymentsBackend(Protocol):
         """
         ...
 
+    def refresh_account(self, event: AccountEvent) -> bool:
+        """See :meth:`PaymentService.refresh_account`.
+
+        Args:
+            event: A verified account event.
+
+        Returns:
+            Whether the business's readiness changed.
+        """
+        ...
+
 
 class PaymentService:
     """Payment accounts and payment events, backed by PostgreSQL and one payment provider."""
@@ -305,15 +333,68 @@ class PaymentService:
         ready = business.payments_enabled
         if business.payment_account_id is not None:
             try:
-                ready = self._provider.can_take_payments(business.payment_account_id)
+                ready = self._refresh(business.payment_account_id)[0]
             except ProviderUnavailableError:
                 ready = business.payments_enabled
-            if ready != business.payments_enabled:
-                with self._database.connection() as connection:
-                    connection.execute(
-                        "UPDATE businesses SET payments_enabled = %s WHERE id = %s", (ready, business.id)
-                    )
         return self._settings_of(business, ready)
+
+    def _refresh(self, account_id: str) -> tuple[bool, bool]:
+        """Ask the provider whether the account can take payments, save the answer and email the owner on a change.
+
+        The business row is locked while the provider is asked, so concurrent refreshes are applied one after the
+        other, each with a fresh answer, and only the one that changes the stored value sends an email. The email is
+        sent after the change is committed.
+
+        Args:
+            account_id: The business's payment account.
+
+        Returns:
+            ``(ready, changed)``: whether the account can take payments now, and whether that changed the stored
+            value. ``(False, False)`` when the account belongs to no business; the provider is not asked.
+
+        Raises:
+            payments.base.ProviderUnavailableError: If the provider could not be asked. Nothing changes.
+            postgres.DatabaseUnavailableError: If the database cannot be reached.
+        """
+        changed: str | None = None
+        with self._database.connection() as connection:
+            with connection.transaction():
+                row = connection.execute(
+                    "SELECT id::text, payments_enabled FROM businesses WHERE payment_account_id = %s FOR UPDATE",
+                    (account_id,),
+                ).fetchone()
+                if row is None:
+                    return False, False
+                business_id, before = str(row[0]), bool(row[1])
+                ready = self._provider.can_take_payments(account_id)
+                if ready != before:
+                    connection.execute(
+                        "UPDATE businesses SET payments_enabled = %s WHERE id = %s", (ready, business_id)
+                    )
+                    changed = business_id
+        if changed is not None:
+            LOGGER.info("payment account readiness changed ready=%s", ready)
+            if self._notifier is not None:
+                self._notifier.payments_changed(changed, ready, f"{self._site_url}/app/payments/")
+        return ready, changed is not None
+
+    def refresh_account(self, event: AccountEvent) -> bool:
+        """Refresh a business's readiness after the provider said its payment account changed.
+
+        The event only names the account: the account's state is read from the provider now. An account that
+        belongs to no business is ignored, and a repeat finds nothing to change.
+
+        Args:
+            event: A verified account event.
+
+        Returns:
+            ``True`` when the business's readiness changed.
+
+        Raises:
+            payments.base.ProviderUnavailableError: If the provider could not be asked, so it sends the event again.
+            postgres.DatabaseUnavailableError: If the database cannot be reached, so the provider sends it again.
+        """
+        return self._refresh(event.account_id)[1]
 
     def _settings_of(
         self, business: _PaymentRow, ready: bool, pay_online: bool | None = None, pay_at_venue: bool | None = None

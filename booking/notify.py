@@ -9,6 +9,8 @@ Who receives what:
     * ``cancelled``: the customer, and the business unless the business cancelled it itself.
     * ``moved``: the customer (new time, updated calendar file, manage link) and the business.
     * ``trial_started``, ``trial_ending`` and ``trial_ended``: the business's owner, sent by ``booking.trials``.
+    * ``payments_stopped`` and ``payments_started``: the business's owner, when its payment account stopped or started
+      being able to take card payments. Sent by ``booking.payments``, once per change.
     * ``reminder`` and ``reminder_early``: the customer only; the first about 24 hours before, sent by ``booking.reminders``. It has no manage
       link, because only the link's hash is stored; it points to the link in the confirmation email.
     * ``payment_link``: the customer, for a paid booking the business added and asked them to pay online. It
@@ -160,6 +162,71 @@ def trial_message(context: TrialContext) -> Message:
         if context.kind == "ended"
         else "Choosing a paid plan starts payment straight away."
     )
+    return Message(
+        to=context.recipient,
+        subject=subject_line(subject),
+        html=_page(subject, intro, rows, link, footer),
+        text=_text(subject, intro, rows, link, footer),
+        reply_to=None,
+    )
+
+
+class PaymentsChangeContext(BaseModel):
+    """Everything the owner's email about card payments stopping or starting needs.
+
+    Attributes:
+        ready: ``True`` when card payments started, ``False`` when they stopped.
+        business_name: The business's display name.
+        recipient: The owner's address.
+        pay_online: The business offers online payment.
+        pay_at_venue: The business offers payment at the venue.
+        payments_page: The owner's Payments page, for the button.
+    """
+
+    model_config = STRICT
+
+    ready: bool
+    business_name: BusinessName
+    recipient: StoredEmail
+    pay_online: bool
+    pay_at_venue: bool
+    payments_page: ReturnUrl
+
+
+def payments_change_message(context: PaymentsChangeContext) -> Message:
+    """Build the owner's email about card payments stopping or starting.
+
+    Args:
+        context: The change.
+
+    Returns:
+        The message.
+    """
+    name = context.business_name
+    if context.ready:
+        subject = f"Card payments are on for {name}"
+        intro = "Stripe has finished checking your details. Your account can now take card payments."
+        customers = (
+            "They can pay by card when they book a paid service"
+            if context.pay_online
+            else "Nothing yet: switch on online payment on your Payments page to let them pay by card"
+        )
+        rows = [("Customers", customers)]
+    else:
+        subject = f"Card payments have stopped for {name}"
+        intro = "Stripe needs something from you before your account can take card payments again."
+        if not context.pay_online:
+            customers = "Nothing changes for them: you don't offer online payment"
+        elif context.pay_at_venue:
+            customers = "They can still book, and pay at the venue"
+        else:
+            customers = "Paid services can't be booked until card payments are back. Free services still can"
+        rows = [
+            ("Customers", customers),
+            ("To fix it", "Open your Payments page and press Continue with Stripe to finish what Stripe asks for"),
+        ]
+    link = ("Open your Payments page", context.payments_page)
+    footer = "You get this because you set up card payments for your business."
     return Message(
         to=context.recipient,
         subject=subject_line(subject),
@@ -1158,6 +1225,42 @@ class Notifier:
             return "failed"
         self._record(business_id, booking_id, kind, "customer", "sent", provider_id, "")
         return "sent"
+
+    def payments_changed(self, business_id: str, ready: bool, payments_page: str) -> None:
+        """Tell the owner that the business's card payments stopped or started. Never raises.
+
+        The email goes to the owner's sign-in address, or to the business's contact email when none was recorded.
+        With neither, nothing is sent.
+
+        Args:
+            business_id: The business.
+            ready: ``True`` when card payments started, ``False`` when they stopped.
+            payments_page: The owner's Payments page, for the button.
+        """
+        kind = "payments_started" if ready else "payments_stopped"
+        try:
+            with self._database.connection() as connection:
+                row: Any = connection.execute(
+                    "SELECT name, COALESCE(account_email, contact_email), pay_online, pay_at_venue "
+                    "FROM businesses WHERE id = %s",
+                    (business_id,),
+                ).fetchone()
+            if row is None or not row[1]:
+                return
+            message = payments_change_message(
+                PaymentsChangeContext(
+                    ready=ready,
+                    business_name=row[0],
+                    recipient=row[1],
+                    pay_online=row[2],
+                    pay_at_venue=row[3],
+                    payments_page=payments_page,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 (the readiness change stands; only the email is lost)
+            LOGGER.warning("%s email could not be built (%s)", kind, type(exc).__name__)
+            return
+        self.owner_notice(business_id, kind, message)
 
     def owner_notice(self, business_id: str, kind: str, message: Message, role: str = "owner") -> ReminderOutcome:
         """Send an email that concerns no booking, and record the attempt. Never raises.

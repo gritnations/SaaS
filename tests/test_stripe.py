@@ -20,6 +20,7 @@ import pytest
 import stripe
 
 from payments.base import (
+    AccountEvent,
     AccountPayments,
     BookingPaymentEvent,
     CheckoutOrder,
@@ -478,3 +479,44 @@ def test_a_signed_checkout_notification_that_does_not_fit_the_contract_is_ignore
     assert "fields do not fit" in caplog.text
     for value in change.values():
         assert str(value).upper() not in caplog.text.upper()
+
+
+def account_event(account: str | None = ACCOUNT) -> bytes:
+    """Build an ``account.updated`` event body.
+
+    Args:
+        account: The connected account it came from.
+
+    Returns:
+        The JSON body.
+    """
+    payload = {
+        "id": "evt_test_account",
+        "object": "event",
+        "type": "account.updated",
+        "livemode": False,
+        "created": int(time.time()),
+        "api_version": "2026-08-26.dahlia",
+        "account": account,
+        "data": {"object": {"id": account or "acct_platform", "object": "account"}},
+    }
+    return json.dumps(payload).encode()
+
+
+def test_an_account_change_names_only_the_account_it_came_from() -> None:
+    """``account.updated`` from a business's account is reported with that account and nothing else."""
+    body = account_event()
+    parsed = provider().parse_webhook(sign(body), body)
+    assert isinstance(parsed, AccountEvent)
+    assert (parsed.status, parsed.account_id, parsed.event_id, parsed.live) == (
+        "account_updated",
+        ACCOUNT,
+        "evt_test_account",
+        False,
+    )
+
+
+def test_an_account_change_without_a_business_account_is_ignored() -> None:
+    """An ``account.updated`` without a connected account is not trusted on the business destination's secret."""
+    body = account_event(account=None)
+    assert provider().parse_webhook(sign(body), body).status == "ignored"

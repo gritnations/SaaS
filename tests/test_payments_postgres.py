@@ -31,7 +31,13 @@ from booking.service import (
     PaymentUnavailableError,
     SlotTakenError,
 )
-from payments.base import BookingPaymentEvent, CheckoutOrder, HostedCheckout, ProviderUnavailableError
+from payments.base import (
+    AccountEvent,
+    BookingPaymentEvent,
+    CheckoutOrder,
+    HostedCheckout,
+    ProviderUnavailableError,
+)
 from postgres import Database, DatabaseSettings
 
 URL_ENV = "BOOKING_TEST_DATABASE_URL"
@@ -56,6 +62,8 @@ class FakeProvider:
         fail_rename: Whether renaming an account fails.
         refunds: Every ``(account, payment, reference)`` refund asked for.
         fail_refund: Whether refunding fails.
+        fail_ready: Whether asking for readiness fails.
+        asked: Every account readiness was asked for.
     """
 
     name: str = "stripe"
@@ -68,6 +76,8 @@ class FakeProvider:
     fail_rename: bool = False
     refunds: list[tuple[str, str, str]] = field(default_factory=list)
     fail_refund: bool = False
+    fail_ready: bool = False
+    asked: list[str] = field(default_factory=list)
 
     def refund_booking(self, account_id: str, payment_id: str, reference: str) -> None:
         """Record a refund, or fail as configured.
@@ -126,14 +136,20 @@ class FakeProvider:
             raise ProviderUnavailableError("Stripe could not rename account.")
 
     def can_take_payments(self, account_id: str) -> bool:
-        """Report readiness.
+        """Report readiness, or fail as configured.
 
         Args:
-            account_id: Unused.
+            account_id: The account, recorded.
 
         Returns:
             :attr:`ready`.
+
+        Raises:
+            ProviderUnavailableError: If :attr:`fail_ready` is set.
         """
+        self.asked.append(account_id)
+        if self.fail_ready:
+            raise ProviderUnavailableError("Stripe could not retrieve account.")
         return self.ready
 
     def start_checkout(self, order: CheckoutOrder) -> HostedCheckout:
@@ -193,6 +209,16 @@ class RecordingNotifier:
             refunded: Whether the payment was refunded.
         """
         self.events.append(("late_payment", booking_id, "refunded" if refunded else "not refunded"))
+
+    def payments_changed(self, business_id: str, ready: bool, payments_page: str) -> None:
+        """Record a card payments email, with the change and the page link in place of the booking and the code.
+
+        Args:
+            business_id: The business.
+            ready: Whether card payments started.
+            payments_page: The Payments page link.
+        """
+        self.events.append(("payments_started" if ready else "payments_stopped", business_id, payments_page))
 
 
 @dataclass
@@ -635,3 +661,86 @@ def test_a_refund_event_without_its_payment_or_account_does_nothing(world: World
     assert world.payments.record(incomplete) is False
     assert world.payments.record(incomplete.model_copy(update={"payment_id": "pi_test_1"})) is False
     assert row(world, reference)[:2] == ("confirmed", "paid")
+
+
+def changes(world: World) -> list[tuple[str, str, str | None]]:
+    """List the card payments emails asked for so far.
+
+    Args:
+        world: The temporary business.
+
+    Returns:
+        The ``payments_started`` and ``payments_stopped`` events.
+    """
+    return [event for event in world.notifier.events if event[0] in ("payments_started", "payments_stopped")]
+
+
+def enabled(world: World) -> bool:
+    """Read the business's stored readiness.
+
+    Args:
+        world: The temporary business.
+
+    Returns:
+        ``businesses.payments_enabled``.
+    """
+    with world.database.connection() as connection:
+        found = connection.execute("SELECT payments_enabled FROM businesses WHERE slug = %s", (world.slug,)).fetchone()
+    assert found is not None
+    return bool(found[0])
+
+
+def changed_event(world: World) -> AccountEvent:
+    """Build a verified account event for the business's payment account.
+
+    Args:
+        world: The temporary business.
+
+    Returns:
+        The event.
+    """
+    return AccountEvent(provider="stripe", live=False, account_id=account(world), event_id="evt_test_account")
+
+
+def test_an_account_change_refreshes_readiness_and_emails_the_owner_once_per_change(world: World) -> None:
+    """Ready, then not ready, then ready: one email each way; a repeat of each event changes and sends nothing."""
+    page = f"{SITE}/app/payments/"
+    assert world.payments.refresh_account(changed_event(world)) is False
+    assert enabled(world) is True and changes(world) == []
+    world.provider.ready = False
+    assert world.payments.refresh_account(changed_event(world)) is True
+    assert world.payments.refresh_account(changed_event(world)) is False
+    assert enabled(world) is False
+    world.provider.ready = True
+    assert world.payments.refresh_account(changed_event(world)) is True
+    assert world.payments.refresh_account(changed_event(world)) is False
+    assert enabled(world) is True
+    business = changes(world)[0][1]
+    assert changes(world) == [("payments_stopped", business, page), ("payments_started", business, page)]
+    with world.database.connection() as connection:
+        found = connection.execute("SELECT pay_online FROM businesses WHERE slug = %s", (world.slug,)).fetchone()
+    assert found is not None and found[0] is True
+
+
+def test_the_payments_page_refresh_also_emails_the_owner_once(world: World) -> None:
+    """A change found when the owner opens the Payments page sends the email; the event after it finds nothing."""
+    world.provider.ready = False
+    assert world.payments.settings(world.owner, world.slug).enabled is False
+    assert world.payments.refresh_account(changed_event(world)) is False
+    assert [event[0] for event in changes(world)] == ["payments_stopped"]
+
+
+def test_an_account_change_for_an_unknown_account_is_ignored(world: World) -> None:
+    """An account that belongs to no business changes nothing and Stripe is not asked."""
+    event = AccountEvent(provider="stripe", live=False, account_id="acct_1Unknown" + secrets.token_hex(4))
+    world.provider.ready = False
+    assert world.payments.refresh_account(event) is False
+    assert world.provider.asked == [] and enabled(world) is True and changes(world) == []
+
+
+def test_an_account_change_when_stripe_cannot_be_asked_changes_nothing(world: World) -> None:
+    """Stripe unreachable: the error reaches the caller (so the webhook answers 503) and nothing is stored or sent."""
+    world.provider.ready, world.provider.fail_ready = False, True
+    with pytest.raises(ProviderUnavailableError):
+        world.payments.refresh_account(changed_event(world))
+    assert enabled(world) is True and changes(world) == []
