@@ -2,12 +2,12 @@
 // Links land here from sign-up confirmation emails, password reset emails, Stripe's return after set-up or
 // payment, and older booking and manage links. Tokens after "#" are never sent to a server.
 
+import { auth } from "./auth.js";
 import { BOOKING_URL } from "./config.js";
+import { emailLinkFrom, sessionFrom, verifyBody } from "./email-link.js";
 import { secretFrom } from "./team-model.js";
 
 const SESSION_KEY = "gn_owner_session";
-const hashText = location.hash.slice(1);
-const hash = new URLSearchParams(hashText);
 const query = new URLSearchParams(location.search);
 
 /**
@@ -52,8 +52,13 @@ function signedIn() {
   }
 }
 
-/** @returns {string} Where to go. */
-function destination() {
+/**
+ * Work out where a link that landed here should go.
+ * @param {string} hashText The address after "#", without the "#".
+ * @returns {string} Where to go.
+ */
+function destination(hashText) {
+  const hash = new URLSearchParams(hashText);
   const business = query.get("b") || "";
   if (/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(business)) {
     return `${BOOKING_URL}/book/${business}${/^(paid|unpaid)=/.test(hashText) ? `#${hashText}` : ""}`;
@@ -92,4 +97,20 @@ function destination() {
   return signedIn() ? "/app/" : "/home/";
 }
 
-location.replace(destination());
+/**
+ * Work out where to go, first swapping a confirmation email's token hash for a session.
+ * A reset link is passed to the sign-in page, which swaps it there.
+ * @returns {Promise<string>} Where to go.
+ */
+async function route() {
+  const hashText = location.hash.slice(1);
+  const link = emailLinkFrom(hashText);
+  if (!link) return destination(hashText);
+  if (!link.tokenHash) return "/signin/?link=expired";
+  if (link.kind === "reset") return `/signin/#reset=${link.tokenHash}`;
+  const session = sessionFrom(await auth("/verify", verifyBody(link)));
+  if (!session) return "/signin/?link=expired";
+  return destination(new URLSearchParams({ ...session, type: "signup" }).toString());
+}
+
+route().then((place) => location.replace(place));
