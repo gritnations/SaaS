@@ -482,6 +482,18 @@ def booking_id(world: World, reference: str) -> str:
     return str(found[0])
 
 
+def late_events(world: World) -> list[tuple[str, str, str | None]]:
+    """List the late payment emails asked for, leaving out the other booking events.
+
+    Args:
+        world: The temporary business.
+
+    Returns:
+        The ``late_payment`` events, in order.
+    """
+    return [event for event in world.notifier.events if event[0] == "late_payment"]
+
+
 def test_a_hold_that_ran_out_frees_its_time_and_a_late_payment_is_refunded(world: World) -> None:
     """Once the hold ends another customer can take the time; the first customer's late payment is then refunded
     in full at once and both sides are told, never double-booked. A repeated notification changes nothing."""
@@ -491,11 +503,11 @@ def test_a_hold_that_ran_out_frees_its_time_and_a_late_payment_is_refunded(world
     assert provider_of(world, late) == "stripe"
     assert row(world, taker)[0] == "confirmed"
     assert world.provider.refunds == [(account(world), "pi_test_1", late)]
-    assert world.notifier.events == [("late_payment", booking_id(world, late), "refunded")]
+    assert late_events(world) == [("late_payment", booking_id(world, late), "refunded")]
     _, listed = OwnerService(world.database).bookings(world.owner, world.slug, world.day, 1)
     assert {(b.reference, b.status, b.payment_status) for b in listed} == {(taker, "confirmed", "not_required")}
     assert world.payments.record(paid(world, late)) is False
-    assert len(world.provider.refunds) == 1 and len(world.notifier.events) == 1
+    assert len(world.provider.refunds) == 1 and len(late_events(world)) == 1
 
 
 def test_a_late_payment_whose_refund_fails_is_kept_for_the_owner_to_refund(world: World) -> None:
@@ -504,14 +516,14 @@ def test_a_late_payment_whose_refund_fails_is_kept_for_the_owner_to_refund(world
     late, taker = taken_late(world)
     assert world.payments.record(paid(world, late)) is True
     assert row(world, late)[:2] == ("expired", "paid")
-    assert world.notifier.events == [("late_payment", booking_id(world, late), "not refunded")]
+    assert late_events(world) == [("late_payment", booking_id(world, late), "not refunded")]
     _, listed = OwnerService(world.database).bookings(world.owner, world.slug, world.day, 1)
     assert {(b.reference, b.status, b.payment_status) for b in listed} == {
         (late, "expired", "paid"),
         (taker, "confirmed", "not_required"),
     }
     assert world.payments.record(paid(world, late)) is False
-    assert len(world.notifier.events) == 1
+    assert len(late_events(world)) == 1
 
 
 def test_a_late_payment_still_confirms_when_the_time_is_free(world: World) -> None:

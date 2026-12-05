@@ -493,7 +493,8 @@ class PaymentService:
             if event.amount_minor != price or event.currency != currency:
                 LOGGER.error("payment amount or currency does not match reference=%s", reference)
                 return False
-            if payment_status == "paid" or status not in ("pending_payment", "expired"):
+            if payment_status in ("paid", "refunded") or status not in ("pending_payment", "expired"):
+                # A late payment that was refunded stays expired with payment refunded: a repeat must not refund again.
                 return False
             token = secrets.token_hex(MANAGE_TOKEN_BYTES)
             try:
