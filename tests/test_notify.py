@@ -271,6 +271,7 @@ def test_a_refunded_late_payment_tells_the_customer_and_the_business() -> None:
     assert "Your card payment of £15.00 has been refunded in full." in customer.text
     assert "was refunded in full" in owner.text and "Nothing more to do" in owner.text
     assert owner.reply_to == "customer@example.com"
+    assert customer.sender_name == "Example Advisory" and owner.sender_name is None
     assert "<script>" not in customer.html and "<script>" not in owner.html
 
 

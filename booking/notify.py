@@ -772,6 +772,7 @@ def late_payment_messages(context: Context, refunded: bool) -> list[tuple[str, M
                     html=_page(title, intro, customer_rows, None, footer),
                     text=_text(title, intro, customer_rows, None, footer),
                     reply_to=context.contact_email,
+                    sender_name=sender_name(context.business_name),
                 ),
             )
         )
