@@ -202,6 +202,7 @@ def test_the_reminder_has_no_manage_link_and_escapes_the_customer_name() -> None
     message = reminder_message(context)
     assert message.to == "pat@example.com"
     assert message.subject == "Reminder: Hour with Test & Co"
+    assert message.sender_name == "Test & Co"
     assert "#manage" not in message.html and "#manage" not in message.text
     assert "Pat &lt;b&gt;Customer&lt;/b&gt;" in message.html
     assert "Tue 1 Dec 2026, 9:00 to 10:00 am (UK time)" in message.text

@@ -13,8 +13,18 @@ import urllib.request
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
-from mail import Attachment, MailConfigError, MailError, Message, ResendMailer, mailer_from_environment, sender_domain
+from mail import (
+    Attachment,
+    MailConfigError,
+    MailError,
+    Message,
+    ResendMailer,
+    mailer_from_environment,
+    named_sender,
+    sender_domain,
+)
 
 KEY = "re_test_secret_key_value_123"
 MESSAGE = Message(
@@ -134,3 +144,33 @@ def test_failures_become_a_short_status_without_secrets(monkeypatch: pytest.Monk
 def test_sender_domain_is_read_from_the_from_address(value: str, domain: str) -> None:
     """The sending domain comes from EMAIL_FROM, lower-cased, with a neutral fallback."""
     assert sender_domain({"EMAIL_FROM": value}) == domain
+
+
+def test_the_configured_sender_is_used_when_the_message_names_none() -> None:
+    """Without a sender name the From is exactly EMAIL_FROM."""
+    body = ResendMailer(KEY, "Bookings <bookings@mail.example.com>").payload(MESSAGE)
+    assert body["from"] == "Bookings <bookings@mail.example.com>"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Example Studio", '"Example Studio" <bookings@mail.example.com>'),
+        ('Sam "The Cut" Barbers', '"Sam \\"The Cut\\" Barbers" <bookings@mail.example.com>'),
+        ("Back\\slash <Ltd>, @home", '"Back\\\\slash <Ltd>, @home" <bookings@mail.example.com>'),
+        ("استوديو المثال", '"استوديو المثال" <bookings@mail.example.com>'),
+    ],
+)
+def test_a_sender_name_replaces_only_the_name_and_is_quoted(name: str, expected: str) -> None:
+    """The name is quoted with its quotes and backslashes escaped; the sending address never changes."""
+    message = MESSAGE.model_copy(update={"sender_name": name})
+    for sender in ("Bookings <bookings@mail.example.com>", "bookings@mail.example.com"):
+        assert ResendMailer(KEY, sender).payload(message)["from"] == expected
+    assert named_sender(name, "bookings@mail.example.com") == expected
+
+
+@pytest.mark.parametrize("name", ["Example\r\nBcc: x@example.com", "Tab\there", "Nul\x00", "", "   ", "x" * 101])
+def test_an_unsafe_or_empty_sender_name_is_refused(name: str) -> None:
+    """A line break or other control character could add a header, so the message is refused."""
+    with pytest.raises(ValidationError):
+        Message(to="customer@example.com", subject="Hi", html="<p>Hi</p>", text="Hi", sender_name=name)
