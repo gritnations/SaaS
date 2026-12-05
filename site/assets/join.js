@@ -162,6 +162,8 @@ async function start() {
   invited = found;
   input("who").textContent = found.name;
   input("business").textContent = found.business_name;
+  // A name that already ends a sentence, such as "Example Ltd.", isn't followed by a second full stop.
+  input("business-stop").hidden = /[.!?]$/.test(found.business_name);
   input("email").value = found.email;
   input("invited-email").textContent = found.email;
   passwordToggle("pw-toggle", "password");
