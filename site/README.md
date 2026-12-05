@@ -63,7 +63,9 @@ replaces an earlier version if there is one. Use a new version for every upload.
 The confirmation and reset emails link to this site, not to the identity provider, so the link's domain matches
 the sender's. The page swaps the token hash for a session with the identity provider's verify call (`POST
 /auth/v1/verify`), then routes as before. A link scanner that only fetches the page never runs the script, so it
-can't use the link up. An expired, used or malformed link goes to the "ask for a new link" message. The links
+can't use the link up. While a reset link is checked, the sign-in page shows "Checking your link…"; it also acts
+on a link opened in a tab already on that page. An expired, used or malformed link goes to the "ask for a new
+link" message. The links
 come from the identity provider's "Confirm signup" and "Reset password" email templates:
 `{{ .RedirectTo }}#confirm={{ .TokenHash }}` and `{{ .RedirectTo }}#reset={{ .TokenHash }}`.
 
