@@ -82,7 +82,7 @@ async function savePassword(event) {
     return;
   }
   const code = (result.data && (result.data.error_code || result.data.code)) || "";
-  notice("password-msg", passwordRefusal(code));
+  notice("password-msg", passwordRefusal(code, result.data));
 }
 
 /**

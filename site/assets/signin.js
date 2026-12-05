@@ -4,6 +4,7 @@
 
 import { EMAIL, NOT_CONFIGURED, auth, passwordToggle, say, setError, startOwnerSession } from "./auth.js";
 import { emailLinkFrom, sessionFrom, verifyBody } from "./email-link.js";
+import { newPasswordProblem, weakPasswordMessage } from "./account-model.js";
 import { secretFrom } from "./team-model.js";
 
 /** An invitation secret brought here from the join page after "#join=", kept only in memory. */
@@ -125,8 +126,9 @@ async function saveNewPassword(event) {
   event.preventDefault();
   say("reset-msg", "");
   const password = input("new-password").value;
-  setError("new-password", password.length >= 8 ? "" : "Your password needs at least 8 characters.");
-  if (password.length < 8) return input("new-password").focus();
+  const problem = newPasswordProblem(password);
+  setError("new-password", problem);
+  if (problem) return input("new-password").focus();
   busy("reset-btn", "Saving…");
   const result = await auth("/user", { password }, { method: "PUT", token: recoveryToken });
   busy("reset-btn", null);
@@ -143,7 +145,7 @@ async function saveNewPassword(event) {
     code === "same_password"
       ? "Choose a password different from your old one."
       : code === "weak_password"
-        ? "Choose a stronger password."
+        ? weakPasswordMessage(result.data)
         : "The password couldn't be changed. The link may have expired: ask for a new one.",
   );
 }
