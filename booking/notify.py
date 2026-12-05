@@ -15,6 +15,9 @@ Who receives what:
       carries the checkout link, which is not stored, so it is sent once, when the checkout is created.
     * ``hold_released``: the customer and the business, when a payment link was not paid in time and the booking's
       time was released. Sent by ``booking.reminders``.
+    * ``late_payment``: when an online payment arrived after its hold ran out and the time was taken. Refunded
+      automatically: the customer and the business. Refund failed: the business only, asked to refund it. Sent by
+      ``booking.payments``.
 
 Every value that came from a person is HTML-escaped before it is placed in an HTML body. The log holds no
 message body and no address.
@@ -709,6 +712,81 @@ def released_messages(context: Context) -> list[tuple[str, Message]]:
     return found
 
 
+def late_payment_messages(context: Context, refunded: bool) -> list[tuple[str, Message]]:
+    """Build the emails sent when an online payment arrived after its hold ran out and the time was taken.
+
+    Args:
+        context: The booking.
+        refunded: Whether the payment was refunded automatically.
+
+    Returns:
+        ``(role, message)`` for the customer when the payment was refunded, and for the business when it has a
+        contact email.
+    """
+    amount = money_text(context)
+    rows = [("Service", context.service_name), ("When", when_text(context)), ("Reference", context.reference)]
+    found: list[tuple[str, Message]] = []
+    if refunded:
+        title = "Your payment has been refunded"
+        intro = (
+            f"Hello {context.customer_name}, your payment for this booking with {context.business_name} arrived after "
+            "the time was booked by someone else, so the booking couldn't be confirmed."
+        )
+        customer_rows = rows + [
+            (
+                "Refund",
+                f"Your card payment of {amount} has been refunded in full. How soon it shows on your statement "
+                "depends on your bank.",
+            )
+        ]
+        footer = f"To book another time, reply to this email to reach {sentence_end(context.business_name)}"
+        found.append(
+            (
+                "customer",
+                Message(
+                    to=context.customer_email,
+                    subject=subject_line(f"Payment refunded: {context.service_name} with {context.business_name}"),
+                    html=_page(title, intro, customer_rows, None, footer),
+                    text=_text(title, intro, customer_rows, None, footer),
+                    reply_to=context.contact_email,
+                ),
+            )
+        )
+    if context.contact_email:
+        details = rows + _filled(
+            [("Customer", context.customer_name), ("Email", context.customer_email), ("Phone", context.customer_phone)]
+        )
+        if refunded:
+            heading = f"Late payment refunded: {context.customer_name}"
+            lead = (
+                "This customer paid after their hold ran out, and the time had already been booked by someone else. "
+                f"Their payment of {amount} was refunded in full and they have been told. Nothing more to do."
+            )
+            subject = f"Late payment refunded: {context.service_name}, {when_text(context)}"
+        else:
+            heading = f"Refund needed: {context.customer_name}"
+            lead = (
+                "This customer paid after their hold ran out, and the time had already been booked by someone else. "
+                f"The automatic refund of {amount} didn't go through. Please refund it in full from your Stripe "
+                "dashboard and let the customer know."
+            )
+            subject = f"Refund needed: {context.service_name}, {when_text(context)}"
+        closing = "Reply to this email to contact the customer."
+        found.append(
+            (
+                "owner",
+                Message(
+                    to=context.contact_email,
+                    subject=subject_line(subject),
+                    html=_page(heading, lead, details, None, closing),
+                    text=_text(heading, lead, details, None, closing),
+                    reply_to=context.customer_email,
+                ),
+            )
+        )
+    return found
+
+
 def owner_message(context: Context) -> Message | None:
     """Build the business's email for an event, or ``None`` when none is due.
 
@@ -995,6 +1073,25 @@ class Notifier:
             if role == "customer":
                 outcome = result
         return outcome
+
+    def late_payment(self, booking_id: str, refunded: bool) -> None:
+        """Tell both sides about a payment that arrived after its time was taken, and record the attempts. Never raises.
+
+        Args:
+            booking_id: The booking.
+            refunded: Whether the payment was refunded automatically. When it was not, only the business is told.
+        """
+        try:
+            loaded = self._context("cancelled", booking_id, None)
+            if loaded is None:
+                return
+            business_id, context = loaded
+            messages = late_payment_messages(context, refunded)
+        except Exception as exc:  # noqa: BLE001 (a failed email must never undo the payment)
+            LOGGER.warning("late payment email not built (%s)", type(exc).__name__)
+            return
+        for role, message in messages:
+            self._deliver(business_id, booking_id, "late_payment", role, message)
 
     def reminder(self, booking_id: str, kind: ReminderKind = "reminder") -> ReminderOutcome:
         """Send one booking's reminder to its customer and record the attempt. Never raises.

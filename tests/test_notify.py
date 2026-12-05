@@ -18,6 +18,7 @@ from booking.notify import (
     calendar_file,
     customer_message,
     invitation_message,
+    late_payment_messages,
     manage_url,
     owner_message,
     sentence_end,
@@ -255,3 +256,34 @@ def test_the_invitation_goes_to_the_invited_address_with_the_link_and_escapes_na
     assert "Sam &lt;script&gt;" in message.html
     assert message.reply_to is None
     assert "ignore this email" in message.text
+
+
+def test_a_refunded_late_payment_tells_the_customer_and_the_business() -> None:
+    """The customer learns the time was taken and the full amount is refunded; the business that nothing is needed."""
+    late = replace(CANCELLED, kind="cancelled", payment_status="refunded")
+    found = dict(late_payment_messages(late, refunded=True))
+    assert set(found) == {"customer", "owner"}
+    customer, owner = found["customer"], found["owner"]
+    assert customer.to == "customer@example.com" and owner.to == "owner@example.com"
+    assert "booked by someone else" in customer.text
+    assert "Your card payment of £15.00 has been refunded in full." in customer.text
+    assert "was refunded in full" in owner.text and "Nothing more to do" in owner.text
+    assert owner.reply_to == "customer@example.com"
+    assert "<script>" not in customer.html and "<script>" not in owner.html
+
+
+def test_a_failed_late_refund_asks_only_the_business_to_refund_it() -> None:
+    """When the refund did not go through the customer is not told it did; the business is asked to refund it."""
+    late = replace(CANCELLED, kind="cancelled", payment_status="paid")
+    found = late_payment_messages(late, refunded=False)
+    assert [role for role, _ in found] == ["owner"]
+    text = found[0][1].text
+    assert "didn't go through" in text and "refund it in full" in text
+    assert found[0][1].subject.startswith("Refund needed")
+
+
+def test_a_late_payment_without_a_business_contact_email_tells_only_the_customer() -> None:
+    """With no contact address, only the customer is emailed, and only when the payment was refunded."""
+    late = replace(CANCELLED, kind="cancelled", contact_email=None)
+    assert [role for role, _ in late_payment_messages(late, refunded=True)] == ["customer"]
+    assert late_payment_messages(late, refunded=False) == []

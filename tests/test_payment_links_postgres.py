@@ -135,7 +135,7 @@ def desk() -> Iterator[Desk]:
             provider,
             mailer,
             OwnerService(database, notifier=notifier, payments=provider, site_url=SITE),
-            PaymentService(database, provider, SITE, notifier=notifier),
+            PaymentService(database, provider, SITE, notifier=notifier, refunds={provider.name: provider}),
             ReminderService(database, notifier),
             slug,
             business_id,
@@ -391,3 +391,32 @@ def test_a_customers_own_unpaid_checkout_gets_no_release_email(desk: Desk) -> No
     assert desk.reminders.run().released == 0
     assert desk.mailer.sent == []
     assert stored(desk, made.reference)[3] is None
+
+
+def test_a_link_paid_after_its_time_was_taken_is_refunded_and_both_sides_emailed(desk: Desk) -> None:
+    """A late payment for a released link whose time was then booked is refunded once, and the customer and the
+    business each get one late payment email, recorded in the email log."""
+    _, added = desk.owners.add_booking(desk.owner, desk.slug, linked(desk))
+    expire(desk, added.reference)
+    assert desk.reminders.run().released == 1
+    _, taker = desk.owners.add_booking(desk.owner, desk.slug, linked(desk, pay="venue"))
+    assert taker.status == "confirmed"
+    desk.mailer.sent.clear()
+    event = BookingPaymentEvent(
+        provider="stripe",
+        order_reference=added.reference,
+        status="paid",
+        live=False,
+        checkout_id=f"cs_test_{added.reference}",
+        account_id=desk.account,
+        amount_minor=2500,
+        currency="GBP",
+        payment_id="pi_test_late",
+    )
+    assert desk.payments.record(event) is True
+    assert stored(desk, added.reference)[:2] == ("expired", "refunded")
+    assert desk.provider.refunds == [(desk.account, "pi_test_late", added.reference)]
+    assert sorted(m.to for m in desk.mailer.sent) == ["desk@example.com", "link@example.com"]
+    assert logged(desk, "late_payment") == ["customer", "owner"]
+    assert desk.payments.record(event) is False
+    assert len(desk.provider.refunds) == 1 and len(desk.mailer.sent) == 2

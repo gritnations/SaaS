@@ -326,7 +326,8 @@ class OwnerBooking(BaseModel):
     Attributes:
         reference: Public booking reference.
         status: ``confirmed``, ``cancelled``, ``pending_payment`` (held while the customer pays) or
-            ``expired`` (only listed when a payment arrived after its hold ran out, so it needs a refund).
+            ``expired`` (only listed when a payment arrived after its hold ran out and its automatic refund failed,
+            so it needs a refund).
         service_slug: The booked service's identifier.
         service_name: The booked service's name.
         starts_at: Start, aware.

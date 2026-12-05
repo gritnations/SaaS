@@ -385,7 +385,7 @@ def create_api(
         if bookings is None:
             bookings = BookingService(probe, notifier=notifier, payments=stripe_provider, site_url=links)
         if payments is None and stripe_provider is not None and site_url is not None:
-            payments = PaymentService(probe, stripe_provider, site_url, notifier=notifier)
+            payments = PaymentService(probe, stripe_provider, site_url, notifier=notifier, refunds=refunds)
         if billing is None and stripe_provider is not None and stripe_provider.bills_plans and site_url is not None:
             billing = BillingService(probe, stripe_provider, site_url)
         if owners is None:

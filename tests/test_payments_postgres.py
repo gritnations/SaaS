@@ -6,8 +6,8 @@ fake provider stands in for Stripe. Each test creates its own business and delet
 What these tests establish: a paid booking is a hold that blocks its time and carries a checkout built from
 database values; only a matching verified payment confirms it, once; a mismatched amount, account or
 reference changes nothing; an expired or abandoned hold frees its time; a payment that arrives after its
-time was taken is kept for a refund instead of double-booking; a failed checkout releases the hold at once;
-and a business gets exactly one payment account.
+time was taken is refunded at once instead of double-booking, or kept for the owner if the refund fails; a
+failed checkout releases the hold at once; and a business gets exactly one payment account.
 """
 
 import os
@@ -54,6 +54,8 @@ class FakeProvider:
         ready: The readiness answer.
         fail_checkout: Whether starting a checkout fails.
         fail_rename: Whether renaming an account fails.
+        refunds: Every ``(account, payment, reference)`` refund asked for.
+        fail_refund: Whether refunding fails.
     """
 
     name: str = "stripe"
@@ -64,6 +66,23 @@ class FakeProvider:
     ready: bool = True
     fail_checkout: bool = False
     fail_rename: bool = False
+    refunds: list[tuple[str, str, str]] = field(default_factory=list)
+    fail_refund: bool = False
+
+    def refund_booking(self, account_id: str, payment_id: str, reference: str) -> None:
+        """Record a refund, or fail as configured.
+
+        Args:
+            account_id: The business's account.
+            payment_id: The payment.
+            reference: The booking reference.
+
+        Raises:
+            ProviderUnavailableError: If :attr:`fail_refund` is set.
+        """
+        if self.fail_refund:
+            raise ProviderUnavailableError("Stripe could not refund the payment.")
+        self.refunds.append((account_id, payment_id, reference))
 
     def create_account(self, business_name: str, contact_email: str | None, currency: str) -> str:
         """Create an account.
@@ -166,6 +185,15 @@ class RecordingNotifier:
         """
         self.events.append(("payment_link", booking_id, checkout_url))
 
+    def late_payment(self, booking_id: str, refunded: bool) -> None:
+        """Record a late payment email, with whether it was refunded in the code's place.
+
+        Args:
+            booking_id: The booking.
+            refunded: Whether the payment was refunded.
+        """
+        self.events.append(("late_payment", booking_id, "refunded" if refunded else "not refunded"))
+
 
 @dataclass
 class World:
@@ -231,7 +259,7 @@ def world() -> Iterator[World]:
             provider,
             notifier,
             BookingService(database, notifier=notifier, payments=provider, site_url=SITE),
-            PaymentService(database, provider, SITE, notifier=notifier),
+            PaymentService(database, provider, SITE, notifier=notifier, refunds={provider.name: provider}),
             slug,
             owner,
             datetime.now(UTC).date() + timedelta(days=3),
@@ -418,9 +446,15 @@ def test_an_expired_or_failed_checkout_frees_the_time(world: World) -> None:
     assert {"10:00", "12:00"} <= free_times(world)
 
 
-def test_a_hold_that_ran_out_frees_its_time_and_a_late_payment_is_kept_for_refund(world: World) -> None:
-    """Once the hold ends another customer can take the time; the first customer's late payment then
-    leaves their booking expired, marked paid and listed to the owner, never double-booked."""
+def taken_late(world: World) -> tuple[str, str]:
+    """Let a paid booking's hold run out and another customer take its time.
+
+    Args:
+        world: The temporary business.
+
+    Returns:
+        ``(late, taker)``: the booking whose payment will arrive late, and the booking that took the time.
+    """
     late, _ = book(world)
     with world.database.connection() as connection:
         connection.execute(
@@ -429,15 +463,55 @@ def test_a_hold_that_ran_out_frees_its_time_and_a_late_payment_is_kept_for_refun
     assert "10:00" in free_times(world)
     taker, _ = book(world, service="free")
     assert row(world, late)[0] == "expired"
+    return late, taker
+
+
+def booking_id(world: World, reference: str) -> str:
+    """Read a booking's internal identifier.
+
+    Args:
+        world: The temporary business.
+        reference: The booking.
+
+    Returns:
+        The identifier.
+    """
+    with world.database.connection() as connection:
+        found = connection.execute("SELECT id::text FROM bookings WHERE reference = %s", (reference,)).fetchone()
+    assert found is not None
+    return str(found[0])
+
+
+def test_a_hold_that_ran_out_frees_its_time_and_a_late_payment_is_refunded(world: World) -> None:
+    """Once the hold ends another customer can take the time; the first customer's late payment is then refunded
+    in full at once and both sides are told, never double-booked. A repeated notification changes nothing."""
+    late, taker = taken_late(world)
     assert world.payments.record(paid(world, late)) is True
-    assert row(world, late)[:2] == ("expired", "paid")
+    assert row(world, late)[:2] == ("expired", "refunded")
     assert provider_of(world, late) == "stripe"
     assert row(world, taker)[0] == "confirmed"
+    assert world.provider.refunds == [(account(world), "pi_test_1", late)]
+    assert world.notifier.events == [("late_payment", booking_id(world, late), "refunded")]
+    _, listed = OwnerService(world.database).bookings(world.owner, world.slug, world.day, 1)
+    assert {(b.reference, b.status, b.payment_status) for b in listed} == {(taker, "confirmed", "not_required")}
+    assert world.payments.record(paid(world, late)) is False
+    assert len(world.provider.refunds) == 1 and len(world.notifier.events) == 1
+
+
+def test_a_late_payment_whose_refund_fails_is_kept_for_the_owner_to_refund(world: World) -> None:
+    """If the refund fails the payment stays ``paid``, is listed to the owner, and only the business is told."""
+    world.provider.fail_refund = True
+    late, taker = taken_late(world)
+    assert world.payments.record(paid(world, late)) is True
+    assert row(world, late)[:2] == ("expired", "paid")
+    assert world.notifier.events == [("late_payment", booking_id(world, late), "not refunded")]
     _, listed = OwnerService(world.database).bookings(world.owner, world.slug, world.day, 1)
     assert {(b.reference, b.status, b.payment_status) for b in listed} == {
         (late, "expired", "paid"),
         (taker, "confirmed", "not_required"),
     }
+    assert world.payments.record(paid(world, late)) is False
+    assert len(world.notifier.events) == 1
 
 
 def test_a_late_payment_still_confirms_when_the_time_is_free(world: World) -> None:
