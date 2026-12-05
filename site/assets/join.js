@@ -6,6 +6,7 @@
 import { DASHBOARD, NOT_CONFIGURED, auth, passwordToggle, say, setError, startOwnerSession } from "./auth.js";
 import { API_URL } from "./config.js";
 import { owner, readSession, saveSession, useSession } from "./owner.js";
+import { newPasswordProblem, weakPasswordMessage } from "./account-model.js";
 import { secretFrom } from "./team-model.js";
 
 const input = (id) => document.getElementById(id);
@@ -88,7 +89,7 @@ function alreadyExists(result) {
  */
 function validate() {
   const errors = {
-    password: input("password").value.length >= 8 ? "" : "Your password needs at least 8 characters.",
+    password: newPasswordProblem(input("password").value),
     terms: input("terms").checked ? "" : "Please accept the terms to create your account.",
   };
   for (const id of ["password", "terms"]) setError(id, errors[id]);
@@ -136,7 +137,7 @@ async function createAccount(event) {
   }
   const messages = {
     0: "We couldn't reach the sign-up service. Check your connection and try again.",
-    422: "Choose a stronger password.",
+    422: weakPasswordMessage(result.data),
     429: "Too many attempts. Please wait a few minutes and try again.",
   };
   say("form-msg", messages[result.status] || "Your account couldn't be created right now. Please try again.");

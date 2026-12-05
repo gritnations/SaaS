@@ -4,6 +4,7 @@
 // through textContent.
 
 import { DASHBOARD, EMAIL, NOT_CONFIGURED, auth, openDashboard, passwordToggle, say, setError } from "./auth.js";
+import { newPasswordProblem, strengthLevel, weakPasswordMessage } from "./account-model.js";
 import { START_PLAN_TEXT, readStartPlan } from "./start-plan.js";
 
 const form = document.getElementById("signup-form");
@@ -19,7 +20,7 @@ let startPlan = "";
 function validate() {
   const errors = {
     email: EMAIL.test(input("email").value.trim()) ? "" : "Enter an email like name@example.com.",
-    password: input("password").value.length >= 8 ? "" : "Your password needs at least 8 characters.",
+    password: newPasswordProblem(input("password").value),
     terms: input("terms").checked ? "" : "Please accept the terms to create your account.",
   };
   for (const id of fields) setError(id, errors[id]);
@@ -30,9 +31,7 @@ function validate() {
 
 /** Show the password strength bars. */
 function showStrength() {
-  const length = input("password").value.length;
-  const level = length === 0 ? 0 : length < 8 ? 1 : length < 12 ? 2 : 3;
-  document.querySelector(".strength").dataset.level = String(level);
+  document.querySelector(".strength").dataset.level = String(strengthLevel(input("password").value));
 }
 
 /**
@@ -105,6 +104,11 @@ async function submit(event) {
     input("password").value = "";
     showStrength();
     showDone();
+    return;
+  }
+  if ((result.data.error_code || result.data.code) === "weak_password") {
+    setError("password", weakPasswordMessage(result.data));
+    input("password").focus();
     return;
   }
   const messages = {
