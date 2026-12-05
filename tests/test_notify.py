@@ -20,6 +20,7 @@ from booking.notify import (
     invitation_message,
     manage_url,
     owner_message,
+    sender_name,
     sentence_end,
     site_url_from_environment,
     when_text,
@@ -254,4 +255,28 @@ def test_the_invitation_goes_to_the_invited_address_with_the_link_and_escapes_na
     assert "<script>" not in message.html and "<b>Advisory" not in message.html
     assert "Sam &lt;script&gt;" in message.html
     assert message.reply_to is None
+    assert message.sender_name is None, "an invitation comes from the platform"
     assert "ignore this email" in message.text
+
+
+def test_customer_emails_show_the_business_as_the_sender_and_owner_emails_do_not() -> None:
+    """The customer sees the business's name in their inbox; the business's own copy comes from the platform."""
+    for kind in ("confirmed", "moved", "cancelled"):
+        assert customer_message(replace(BASE, kind=kind)).sender_name == "Example Advisory"
+    owner = owner_message(BASE)
+    assert owner is not None and owner.sender_name is None
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        ("Example Advisory", "Example Advisory"),
+        ("Old\r\nName", "Old Name"),
+        ("  Spaced   out\tname ", "Spaced out name"),
+        ("\n\t", None),
+        ("x" * 120, "x" * 100),
+    ],
+)
+def test_the_sender_name_is_cleaned_so_the_email_is_still_sent(stored: str, shown: str | None) -> None:
+    """A stored name from before the text rules never stops an email: control characters become spaces."""
+    assert sender_name(stored) == shown

@@ -6,7 +6,8 @@ an exception, a log record or a return value.
 
 Environment variables read:
     * ``RESEND_API_KEY``: the provider key. A secret. When absent, no email is sent.
-    * ``EMAIL_FROM``: the sender, such as ``Bookings <bookings@mail.example.com>``.
+    * ``EMAIL_FROM``: the sender, such as ``Bookings <bookings@mail.example.com>``. A message may show another
+      sender name; the address stays this one, so the domain's sending checks still pass.
 
 Constraints:
     * Importing this module and constructing a mailer perform no network I/O.
@@ -79,6 +80,43 @@ Address = Annotated[str, StringConstraints(pattern=r"^[^@\s]+@[^@\s]+$", max_len
 Subject = Annotated[str, StringConstraints(min_length=1, max_length=300), AfterValidator(_header_text)]
 """A subject line: 1 to 300 characters, no control characters."""
 
+MAX_SENDER_NAME = 100
+"""The longest sender name shown in place of the configured one."""
+
+SenderName = Annotated[
+    str,
+    StringConstraints(min_length=1, max_length=MAX_SENDER_NAME, strip_whitespace=True),
+    AfterValidator(_header_text),
+]
+"""A sender name shown in the recipient's inbox: 1 to 100 characters, no control characters."""
+
+
+def sender_address(sender: str) -> str:
+    """Take the address out of a sender such as ``Bookings <bookings@mail.example.com>``.
+
+    Args:
+        sender: The configured sender, with or without a name.
+
+    Returns:
+        The address alone.
+    """
+    match = re.search(r"<([^<>]+)>\s*$", sender)
+    return match.group(1) if match else sender.strip()
+
+
+def named_sender(name: str, sender: str) -> str:
+    """Put a name in front of the configured sender's address, as a quoted name so any character in it is safe.
+
+    Args:
+        name: The name to show, already checked for control characters.
+        sender: The configured sender, whose address is kept.
+
+    Returns:
+        The sender, such as ``"Example Studio" <bookings@mail.example.com>``.
+    """
+    quoted = name.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{quoted}" <{sender_address(sender)}>'
+
 
 class Attachment(BaseModel):
     """A file attached to an email.
@@ -105,6 +143,7 @@ class Message(BaseModel):
         html: HTML body. Every interpolated value must already be escaped.
         text: Plain-text body.
         reply_to: Where replies go, if not the sender.
+        sender_name: A name shown as the sender in place of the configured one. The sending address is unchanged.
         attachments: Files to attach.
     """
 
@@ -115,6 +154,7 @@ class Message(BaseModel):
     html: Annotated[str, StringConstraints(min_length=1)]
     text: Annotated[str, StringConstraints(min_length=1)]
     reply_to: Address | None = None
+    sender_name: SenderName | None = None
     attachments: tuple[InstanceOf[Attachment], ...] = ()
 
 
@@ -158,7 +198,7 @@ class ResendMailer:
             The JSON-ready body.
         """
         body: dict[str, object] = {
-            "from": self._sender,
+            "from": named_sender(message.sender_name, self._sender) if message.sender_name else self._sender,
             "to": [message.to],
             "subject": message.subject,
             "html": message.html,
