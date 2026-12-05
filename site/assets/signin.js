@@ -163,7 +163,11 @@ async function readReturn() {
   joinSecret = secretFrom(hash.get("join") || "");
   const link = emailLinkFrom(hash.toString());
   if (link && link.kind === "reset") {
+    // Show that the link is being checked, rather than the sign-in step, until the answer comes back.
+    for (const id of views) input(id).hidden = true;
+    input("link-check").hidden = false;
     const session = link.tokenHash ? sessionFrom(await auth("/verify", verifyBody(link))) : null;
+    input("link-check").hidden = true;
     if (session) {
       recoveryToken = session.access_token;
       show("reset-view");
@@ -194,4 +198,6 @@ input("forgot-btn").addEventListener("click", () => {
   show("forgot-view");
 });
 input("back-to-signin").addEventListener("click", () => show("signin-view"));
+// A link opened in a tab already on this page changes only the part after "#", without a reload.
+window.addEventListener("hashchange", readReturn);
 readReturn();
