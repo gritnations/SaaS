@@ -4,7 +4,8 @@
 # demo project id.
 #
 # Also runs the Python platform checks (tests, formatting, types) on every
-# supported Python version, and the lint tooling for new platform surfaces.
+# supported Python version, the owner and customer pages' logic tests
+# (tests/*.test.mjs, plain Node), and the lint tooling for new platform surfaces.
 # Each Python job starts its own throwaway PostgreSQL for the database tests;
 # its password is generated inside the job. No repository secret is needed.
 
@@ -52,6 +53,21 @@ jobs:
         with:
           node-version: 22
       - run: node test/lib.test.js
+
+  site:
+    name: Site logic (Node tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Built-in modules only, so no install step. failglob makes the step fail if no test file is found.
+      - name: Run the tests
+        shell: bash
+        run: |
+          shopt -s failglob
+          node --test tests/*.test.mjs
 
   rules:
     name: Firestore security rules (emulator)
