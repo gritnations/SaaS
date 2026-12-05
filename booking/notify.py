@@ -19,6 +19,9 @@ Who receives what:
       automatically: the customer and the business. Refund failed: the business only, asked to refund it. Sent by
       ``booking.payments``.
 
+Emails to a customer show the business's name as the sender, from the configured address, with replies going to
+the business. Emails to the business and invitations keep the configured sender.
+
 Every value that came from a person is HTML-escaped before it is placed in an HTML body. The log holds no
 message body and no address.
 """
@@ -55,7 +58,7 @@ from contracts import (
     TimeZoneName,
     TrialPlan,
 )
-from mail import Attachment, Mailer, MailError, Message, has_controls
+from mail import MAX_SENDER_NAME, Attachment, Mailer, MailError, Message, has_controls
 from postgres import Database, DatabaseUnavailableError
 
 LOGGER = logging.getLogger(__name__)
@@ -403,6 +406,22 @@ def subject_line(text: str) -> str:
     return "".join(" " if has_controls(char) else char for char in text)
 
 
+def sender_name(business_name: str) -> str | None:
+    """Turn a business's name into the sender name shown on its customers' emails.
+
+    Like subjects, it is built from a stored name that may predate the text rules, so control characters become
+    spaces and the email is still sent. Runs of spaces are closed up and the name is cut to the longest allowed.
+
+    Args:
+        business_name: The stored name.
+
+    Returns:
+        The sender name, or ``None`` when nothing is left, so the configured sender is used.
+    """
+    cleaned = " ".join(subject_line(business_name).split())[:MAX_SENDER_NAME].strip()
+    return cleaned or None
+
+
 def _filled(rows: list[tuple[str, str | None]]) -> list[tuple[str, str]]:
     """Leave out the rows that have nothing to show.
 
@@ -574,6 +593,7 @@ def customer_message(context: Context, sender_domain: str = "example.com") -> Me
         html=_page(title, intro, rows, link, footer),
         text=_text(title, intro, rows, link, footer),
         reply_to=context.contact_email,
+        sender_name=sender_name(context.business_name),
         attachments=(
             Attachment(
                 filename=f"booking-{context.reference}.ics",
@@ -615,6 +635,7 @@ def reminder_message(context: Context) -> Message:
         html=_page(title, intro, rows, None, footer),
         text=_text(title, intro, rows, None, footer),
         reply_to=context.contact_email,
+        sender_name=sender_name(context.business_name),
     )
 
 
@@ -654,6 +675,7 @@ def payment_link_message(context: Context, checkout_url: str) -> Message:
         html=_page(title, intro, rows, link, footer),
         text=_text(title, intro, rows, link, footer),
         reply_to=context.contact_email,
+        sender_name=sender_name(context.business_name),
     )
 
 
@@ -682,6 +704,7 @@ def released_messages(context: Context) -> list[tuple[str, Message]]:
                 html=_page(title, intro, rows, None, footer),
                 text=_text(title, intro, rows, None, footer),
                 reply_to=context.contact_email,
+                sender_name=sender_name(context.business_name),
             ),
         )
     ]
