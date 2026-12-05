@@ -50,13 +50,22 @@ replaces an earlier version if there is one. Use a new version for every upload.
 
 | Arrives with                                          | Goes to                                     |
 | ----------------------------------------------------- | ------------------------------------------- |
-| `#access_token=…&type=signup` (confirmation email)    | `/app/setup/` (then `/app/` if a business)  |
-| `#access_token=…&type=recovery` (reset email)         | `/signin/` new-password step                |
+| `#confirm=<token hash>` (confirmation email)          | `/app/setup/` (then `/app/` if a business)  |
+| `#reset=<token hash>` (reset email)                   | `/signin/` new-password step                |
+| `#access_token=…&type=signup` (older confirmation)    | `/app/setup/` (then `/app/` if a business)  |
+| `#access_token=…&type=recovery` (older reset)         | `/signin/` new-password step                |
 | `#error=…` (expired email link)                       | `/signin/?link=expired`                     |
 | `#billing=…` (Stripe plan checkout or portal)         | `/app/plan/`                                |
 | `#payments=…` (Stripe account set-up)                 | `/app/payments/`                            |
 | `?b=<business>` or `#manage=…` (older customer links) | The customer pages on the booking host      |
 | Nothing                                               | `/app/` when signed in, otherwise `/home/`  |
+
+The confirmation and reset emails link to this site, not to the identity provider, so the link's domain matches
+the sender's. The page swaps the token hash for a session with the identity provider's verify call (`POST
+/auth/v1/verify`), then routes as before. A link scanner that only fetches the page never runs the script, so it
+can't use the link up. An expired, used or malformed link goes to the "ask for a new link" message. The links
+come from the identity provider's "Confirm signup" and "Reset password" email templates:
+`{{ .RedirectTo }}#confirm={{ .TokenHash }}` and `{{ .RedirectTo }}#reset={{ .TokenHash }}`.
 
 ## Sessions
 

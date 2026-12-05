@@ -3,6 +3,7 @@
 // All text reaches the page through textContent.
 
 import { EMAIL, NOT_CONFIGURED, auth, passwordToggle, say, setError, startOwnerSession } from "./auth.js";
+import { emailLinkFrom, sessionFrom, verifyBody } from "./email-link.js";
 import { secretFrom } from "./team-model.js";
 
 /** An invitation secret brought here from the join page after "#join=", kept only in memory. */
@@ -147,8 +148,11 @@ async function saveNewPassword(event) {
   );
 }
 
-/** Act on a return from a reset email: #access_token=…&type=recovery, or an expired-link error. */
-function readReturn() {
+/**
+ * Act on a return from a reset email: #reset=<token hash> (swapped here for a session), the older
+ * #access_token=…&type=recovery, or an expired-link error.
+ */
+async function readReturn() {
   if (new URLSearchParams(location.search).get("link") === "expired") {
     history.replaceState(null, "", location.pathname);
     say("signin-note", "That email link has expired or was already used. Sign in, or ask for a new link.");
@@ -157,6 +161,16 @@ function readReturn() {
   if (!hash.size) return;
   history.replaceState(null, "", location.pathname + location.search);
   joinSecret = secretFrom(hash.get("join") || "");
+  const link = emailLinkFrom(hash.toString());
+  if (link && link.kind === "reset") {
+    const session = link.tokenHash ? sessionFrom(await auth("/verify", verifyBody(link))) : null;
+    if (session) {
+      recoveryToken = session.access_token;
+      show("reset-view");
+      return;
+    }
+    hash.set("error", "link");
+  }
   if (hash.get("type") === "recovery" && hash.get("access_token")) {
     recoveryToken = hash.get("access_token");
     show("reset-view");
