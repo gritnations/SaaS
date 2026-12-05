@@ -74,7 +74,7 @@ def test_the_payment_link_email_carries_the_link_price_and_deadline() -> None:
     assert message.sender_name == "Example Studio"
     assert "Pay now: https://checkout.example.com/c/pay_123" in message.text
     assert "To pay: £25.00" in message.text
-    assert "Pay by: Thu 3 Dec 2026, 12:04 pm\n" in message.text
+    assert "Pay by: Thu 3 Dec 2026, 12:04 pm (UK time)\n" in message.text
     assert "<b>Customer</b>" not in message.html and "&lt;b&gt;" in message.html
     assert message.attachments == ()
 

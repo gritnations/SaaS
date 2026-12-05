@@ -69,6 +69,9 @@ SITE_URL_ENV = "PUBLIC_SITE_URL"
 _SITE_PATTERN = re.compile(SITE_URL_PATTERN)
 KINDS: tuple[str, ...] = get_args(EventKind)
 
+PLATFORM_NAME = "GritNations"
+"""The platform's name, as the sender line of every email shows it."""
+
 ReminderKind = Literal["reminder", "reminder_early"]
 """The 24-hour reminder, or the earlier one. Values of ``email_log.kind``."""
 
@@ -165,8 +168,8 @@ def trial_message(context: TrialContext) -> Message:
     return Message(
         to=context.recipient,
         subject=subject_line(subject),
-        html=_page(subject, intro, rows, link, footer),
-        text=_text(subject, intro, rows, link, footer),
+        html=_page(subject, intro, rows, link, footer, f"Sent by {PLATFORM_NAME}."),
+        text=_text(subject, intro, rows, link, footer, f"Sent by {PLATFORM_NAME}."),
         reply_to=None,
     )
 
@@ -230,8 +233,8 @@ def payments_change_message(context: PaymentsChangeContext) -> Message:
     return Message(
         to=context.recipient,
         subject=subject_line(subject),
-        html=_page(subject, intro, rows, link, footer),
-        text=_text(subject, intro, rows, link, footer),
+        html=_page(subject, intro, rows, link, footer, f"Sent by {PLATFORM_NAME}."),
+        text=_text(subject, intro, rows, link, footer, f"Sent by {PLATFORM_NAME}."),
         reply_to=None,
     )
 
@@ -332,18 +335,21 @@ def money_text(context: Context) -> str:
 
 
 def payment_row(context: Context) -> tuple[str, str] | None:
-    """Describe what is still to pay, for a booking paid at the venue.
+    """Describe how a priced booking is paid: at the venue, or already paid online.
 
     Args:
         context: The event.
 
     Returns:
-        A ``("Payment", text)`` row, or ``None`` when nothing is paid at the venue.
+        A ``("Payment", text)`` row, or ``None`` when the booking is free, waiting for its payment or refunded.
     """
-    if context.payment_status != "at_venue" or context.price_minor <= 0:
+    if context.price_minor <= 0:
         return None
-    symbol = {"GBP": "£", "EUR": "€", "USD": "$"}.get(context.currency, context.currency + " ")
-    return ("Payment", f"Pay at the venue: {symbol}{context.price_minor / 100:.2f}")
+    if context.payment_status == "at_venue":
+        return ("Payment", f"Pay at the venue: {money_text(context)}")
+    if context.payment_status == "paid":
+        return ("Payment", f"Paid online: {money_text(context)}")
+    return None
 
 
 def refund_row(context: Context, for_business: bool) -> tuple[str, str] | None:
@@ -380,9 +386,20 @@ def when_text(context: Context) -> str:
     zone = ZoneInfo(context.time_zone)
     start = context.starts_at.astimezone(zone)
     end = context.ends_at.astimezone(zone)
-    label = "UK time" if context.time_zone == "Europe/London" else context.time_zone
     times = time_range_text(_minutes(start), _minutes(end))
-    return f"{start:%a} {start.day} {start:%b %Y}, {times} ({label})"
+    return f"{start:%a} {start.day} {start:%b %Y}, {times} ({zone_label(context.time_zone)})"
+
+
+def zone_label(time_zone: str) -> str:
+    """Name the time zone that times in an email are shown in.
+
+    Args:
+        time_zone: IANA time zone.
+
+    Returns:
+        ``UK time`` for London, otherwise the zone's name.
+    """
+    return "UK time" if time_zone == "Europe/London" else time_zone
 
 
 def _minutes(moment: datetime) -> int:
@@ -489,6 +506,30 @@ def sender_name(business_name: str) -> str | None:
     return cleaned or None
 
 
+def customer_sender(business_name: str) -> str:
+    """Say who sent a customer's email and why.
+
+    Args:
+        business_name: The business the booking is with.
+
+    Returns:
+        The sender line.
+    """
+    return f"Sent by {PLATFORM_NAME} for {business_name}, because a booking was made with them."
+
+
+def business_sender(business_name: str) -> str:
+    """Say who sent a business's email and why.
+
+    Args:
+        business_name: The business the email is for.
+
+    Returns:
+        The sender line.
+    """
+    return f"Sent by {PLATFORM_NAME} because {business_name} gets its booking emails at this address."
+
+
 def _filled(rows: list[tuple[str, str | None]]) -> list[tuple[str, str]]:
     """Leave out the rows that have nothing to show.
 
@@ -518,15 +559,18 @@ def _rows_html(rows: list[tuple[str, str]]) -> str:
     return f'<table style="border-collapse:collapse;font-size:15px">{cells}</table>'
 
 
-def _page(title: str, intro: str, rows: list[tuple[str, str]], link: tuple[str, str] | None, footer: str) -> str:
-    """Wrap an email body in simple, readable HTML.
+def _page(
+    title: str, intro: str, rows: list[tuple[str, str]], link: tuple[str, str] | None, footer: str, sender: str
+) -> str:
+    """Wrap an email body in simple, readable HTML, with a head that names its character set.
 
     Args:
-        title: Heading. Escaped here.
+        title: Heading, also the document's title. Escaped here.
         intro: First paragraph. Escaped here.
         rows: Details. Escaped here.
         link: ``(label, url)`` for one button, or ``None``. Both escaped here.
         footer: Closing line. Escaped here.
+        sender: Who sent the email and why, shown last. Escaped here.
 
     Returns:
         The HTML document.
@@ -539,15 +583,22 @@ def _page(title: str, intro: str, rows: list[tuple[str, str]], link: tuple[str, 
             f"{html.escape(link[0])}</a></p>"
         )
     return (
-        '<!doctype html><html><body style="font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;'
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>{html.escape(title)}</title></head>"
+        '<body style="font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;'
         'max-width:560px;margin:0 auto;padding:24px">'
         f'<h1 style="font-size:22px">{html.escape(title)}</h1><p>{html.escape(intro)}</p>'
         f'{_rows_html(rows)}{button}<p style="color:#595959;font-size:13px">{html.escape(footer)}</p>'
+        '<p style="color:#595959;font-size:12px;border-top:1px solid #e0e0e0;padding-top:12px;margin-top:24px">'
+        f"{html.escape(sender)}</p>"
         "</body></html>"
     )
 
 
-def _text(title: str, intro: str, rows: list[tuple[str, str]], link: tuple[str, str] | None, footer: str) -> str:
+def _text(
+    title: str, intro: str, rows: list[tuple[str, str]], link: tuple[str, str] | None, footer: str, sender: str
+) -> str:
     """Render the plain-text version of an email.
 
     Args:
@@ -556,6 +607,7 @@ def _text(title: str, intro: str, rows: list[tuple[str, str]], link: tuple[str, 
         rows: Details.
         link: ``(label, url)`` or ``None``.
         footer: Closing line.
+        sender: Who sent the email and why, shown last.
 
     Returns:
         The text body.
@@ -563,7 +615,7 @@ def _text(title: str, intro: str, rows: list[tuple[str, str]], link: tuple[str, 
     lines = [title, "", intro, ""] + [f"{label}: {value}" for label, value in rows]
     if link is not None:
         lines += ["", f"{link[0]}: {link[1]}"]
-    return "\n".join(lines + ["", footer]) + "\n"
+    return "\n".join(lines + ["", footer, "", sender]) + "\n"
 
 
 class InviteContext(BaseModel):
@@ -611,8 +663,8 @@ def invitation_message(context: InviteContext) -> Message:
     return Message(
         to=context.invitee_email,
         subject=subject_line(f"Join {context.business_name} on GritNations"),
-        html=_page(title, intro, rows, link, footer),
-        text=_text(title, intro, rows, link, footer),
+        html=_page(title, intro, rows, link, footer, f"Sent by {PLATFORM_NAME}."),
+        text=_text(title, intro, rows, link, footer, f"Sent by {PLATFORM_NAME}."),
     )
 
 
@@ -657,8 +709,8 @@ def customer_message(context: Context, sender_domain: str = "example.com") -> Me
     return Message(
         to=context.customer_email,
         subject=subject_line(subject),
-        html=_page(title, intro, rows, link, footer),
-        text=_text(title, intro, rows, link, footer),
+        html=_page(title, intro, rows, link, footer, customer_sender(context.business_name)),
+        text=_text(title, intro, rows, link, footer, customer_sender(context.business_name)),
         reply_to=context.contact_email,
         sender_name=sender_name(context.business_name),
         attachments=(
@@ -699,8 +751,8 @@ def reminder_message(context: Context) -> Message:
     return Message(
         to=context.customer_email,
         subject=subject_line(f"Reminder: {context.service_name} with {context.business_name}"),
-        html=_page(title, intro, rows, None, footer),
-        text=_text(title, intro, rows, None, footer),
+        html=_page(title, intro, rows, None, footer, customer_sender(context.business_name)),
+        text=_text(title, intro, rows, None, footer, customer_sender(context.business_name)),
         reply_to=context.contact_email,
         sender_name=sender_name(context.business_name),
     )
@@ -725,7 +777,13 @@ def payment_link_message(context: Context, checkout_url: str) -> Message:
     if context.hold_expires_at is not None:
         zone = ZoneInfo(context.time_zone)
         until = context.hold_expires_at.astimezone(zone)
-        rows.append(("Pay by", f"{until:%a} {until.day} {until:%b %Y}, {clock_text(_minutes(until))}"))
+        rows.append(
+            (
+                "Pay by",
+                f"{until:%a} {until.day} {until:%b %Y}, {clock_text(_minutes(until))} "
+                f"({zone_label(context.time_zone)})",
+            )
+        )
     title = "Pay to confirm your booking"
     intro = (
         f"Hello {context.customer_name}, {context.business_name} has booked this for you. "
@@ -739,8 +797,8 @@ def payment_link_message(context: Context, checkout_url: str) -> Message:
     return Message(
         to=context.customer_email,
         subject=subject_line(f"Pay to confirm: {context.service_name} with {context.business_name}"),
-        html=_page(title, intro, rows, link, footer),
-        text=_text(title, intro, rows, link, footer),
+        html=_page(title, intro, rows, link, footer, customer_sender(context.business_name)),
+        text=_text(title, intro, rows, link, footer, customer_sender(context.business_name)),
         reply_to=context.contact_email,
         sender_name=sender_name(context.business_name),
     )
@@ -768,8 +826,8 @@ def released_messages(context: Context) -> list[tuple[str, Message]]:
             Message(
                 to=context.customer_email,
                 subject=subject_line(f"Booking not confirmed: {context.service_name} with {context.business_name}"),
-                html=_page(title, intro, rows, None, footer),
-                text=_text(title, intro, rows, None, footer),
+                html=_page(title, intro, rows, None, footer, customer_sender(context.business_name)),
+                text=_text(title, intro, rows, None, footer, customer_sender(context.business_name)),
                 reply_to=context.contact_email,
                 sender_name=sender_name(context.business_name),
             ),
@@ -793,8 +851,8 @@ def released_messages(context: Context) -> list[tuple[str, Message]]:
                 Message(
                     to=context.contact_email,
                     subject=subject_line(f"Payment link not paid: {context.service_name}, {when_text(context)}"),
-                    html=_page(heading, lead, details, None, closing),
-                    text=_text(heading, lead, details, None, closing),
+                    html=_page(heading, lead, details, None, closing, business_sender(context.business_name)),
+                    text=_text(heading, lead, details, None, closing, business_sender(context.business_name)),
                     reply_to=context.customer_email,
                 ),
             )
@@ -836,8 +894,8 @@ def late_payment_messages(context: Context, refunded: bool) -> list[tuple[str, M
                 Message(
                     to=context.customer_email,
                     subject=subject_line(f"Payment refunded: {context.service_name} with {context.business_name}"),
-                    html=_page(title, intro, customer_rows, None, footer),
-                    text=_text(title, intro, customer_rows, None, footer),
+                    html=_page(title, intro, customer_rows, None, footer, customer_sender(context.business_name)),
+                    text=_text(title, intro, customer_rows, None, footer, customer_sender(context.business_name)),
                     reply_to=context.contact_email,
                     sender_name=sender_name(context.business_name),
                 ),
@@ -869,8 +927,8 @@ def late_payment_messages(context: Context, refunded: bool) -> list[tuple[str, M
                 Message(
                     to=context.contact_email,
                     subject=subject_line(subject),
-                    html=_page(heading, lead, details, None, closing),
-                    text=_text(heading, lead, details, None, closing),
+                    html=_page(heading, lead, details, None, closing, business_sender(context.business_name)),
+                    text=_text(heading, lead, details, None, closing, business_sender(context.business_name)),
                     reply_to=context.customer_email,
                 ),
             )
@@ -920,8 +978,8 @@ def owner_message(context: Context) -> Message | None:
     return Message(
         to=context.contact_email,
         subject=subject_line(f"{verb}: {context.service_name}, {when_text(context)}"),
-        html=_page(title, intro, rows, None, footer),
-        text=_text(title, intro, rows, None, footer),
+        html=_page(title, intro, rows, None, footer, business_sender(context.business_name)),
+        text=_text(title, intro, rows, None, footer, business_sender(context.business_name)),
         reply_to=context.customer_email,
     )
 
