@@ -180,6 +180,29 @@ class SubscriptionState(BaseModel):
     ends_at: AwareDatetime | None = None
 
 
+class AccountEvent(BaseModel):
+    """A verified notification that a business's payment account changed.
+
+    It says only which account to look at. Whether the account can take payments is read from the provider
+    when the notification is applied, so a late, repeated or out-of-order notification cannot set an old state.
+
+    Attributes:
+        provider: The provider that sent the notification.
+        status: Always ``"account_updated"``.
+        live: ``True`` only when the event describes a live account.
+        account_id: The business's payment account the notification came from.
+        event_id: The provider's own identifier for this notification, or ``None`` when it sends none.
+    """
+
+    model_config = STRICT
+
+    provider: ProviderName
+    status: Literal["account_updated"] = "account_updated"
+    live: bool
+    account_id: ProviderId
+    event_id: ProviderId | None = None
+
+
 class IgnoredEvent(BaseModel):
     """A verified notification that needs no action, or one too incomplete to act on.
 
@@ -196,7 +219,7 @@ class IgnoredEvent(BaseModel):
     status: Literal["ignored"] = "ignored"
 
 
-PaymentEvent = BookingPaymentEvent | SubscriptionEvent | IgnoredEvent
+PaymentEvent = BookingPaymentEvent | SubscriptionEvent | AccountEvent | IgnoredEvent
 """What a provider adapter returns for a verified notification. The record's type says who handles it."""
 
 

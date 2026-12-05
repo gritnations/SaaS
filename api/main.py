@@ -73,6 +73,7 @@ from booking.trials import TrialNoticeService, TrialRunResult
 from mail import mailer_from_environment, sender_domain
 from payments.base import (
     ORDER_REFERENCE_PATTERN,
+    AccountEvent,
     BookingPaymentEvent,
     PaymentProvider,
     PaymentRegistry,
@@ -203,7 +204,7 @@ class WebhookOut(BaseModel):
         accepted: The notification was parsed and trusted by the provider adapter.
         provider: The provider that parsed it.
         live: ``True`` only when the notification describes real money.
-        recorded: Whether a booking changed because of it.
+        recorded: Whether a booking, a plan or a business's payment readiness changed because of it.
     """
 
     accepted: bool
@@ -602,7 +603,7 @@ def create_api(
         Raises:
             HTTPException: 404 for an unknown provider. 501 when the provider is not live. 400 when the
                adapter rejects the notification. 503 when the database is unreachable, or the provider
-               cannot be asked for a subscription's current state, so the provider retries.
+               cannot be asked for a subscription's or a payment account's current state, so the provider retries.
         """
         adapter = provider_for(provider)
         headers = {name.lower(): value for name, value in request.headers.items()}
@@ -619,6 +620,8 @@ def create_api(
                 recorded = billing.record(event)
             elif is_stripe and isinstance(event, BookingPaymentEvent) and payments is not None:
                 recorded = payments.record(event)
+            elif is_stripe and isinstance(event, AccountEvent) and payments is not None:
+                recorded = payments.refresh_account(event)
         except (DatabaseUnavailableError, ProviderUnavailableError):
             raise HTTPException(status_code=503, detail="Try again later.") from None
         LOGGER.info(

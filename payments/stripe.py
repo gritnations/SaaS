@@ -34,6 +34,7 @@ import stripe
 from pydantic import ValidationError
 
 from payments.base import (
+    AccountEvent,
     BillingInvoice,
     BookingPaymentEvent,
     CancellationQuote,
@@ -660,7 +661,10 @@ class StripeProvider:
         return HostedCheckout(checkout_id=str(session.id), checkout_url=str(session.url))
 
     def parse_webhook(self, headers: Mapping[str, str], body: bytes) -> PaymentEvent:
-        """Verify a Stripe notification's signature and read the checkout outcome from it.
+        """Verify a Stripe notification's signature and read the checkout outcome, or the account change, from it.
+
+        ``account.updated`` from a business's account is reported as :class:`payments.base.AccountEvent`, naming
+        only the account; the account's state is read from Stripe when the event is applied.
 
         Args:
             headers: The request headers, with lowercase names. ``stripe-signature`` is required.
@@ -695,6 +699,8 @@ class StripeProvider:
             return self._subscription_event(event, live)
         if event.type == "charge.refunded":
             return self._refund_event(event, live, account_id)
+        if event.type == "account.updated":
+            return self._checked(AccountEvent, live, account_id=account_id, event_id=_text(getattr(event, "id", None)))
         if event.type not in (*_PAID_EVENTS, "checkout.session.async_payment_failed", "checkout.session.expired"):
             return IgnoredEvent(provider="stripe", live=live)
         data = event.data.object
@@ -812,7 +818,10 @@ class StripeProvider:
         )
 
     def _checked(
-        self, kind: type[BookingPaymentEvent] | type[SubscriptionEvent], live: bool, **fields: Any
+        self,
+        kind: type[BookingPaymentEvent] | type[SubscriptionEvent] | type[AccountEvent],
+        live: bool,
+        **fields: Any,
     ) -> PaymentEvent:
         """Build a verified event, or an ignored one when the notification lacks or misshapes a field it needs.
 

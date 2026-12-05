@@ -15,6 +15,7 @@ from booking.notify import (
     Context,
     InviteContext,
     NotifyConfigError,
+    PaymentsChangeContext,
     calendar_file,
     customer_message,
     invitation_message,
@@ -22,6 +23,7 @@ from booking.notify import (
     manage_url,
     owner_message,
     payment_row,
+    payments_change_message,
     reminder_message,
     sender_name,
     sentence_end,
@@ -315,6 +317,62 @@ def test_customer_emails_show_the_business_as_the_sender_and_owner_emails_do_not
 def test_the_sender_name_is_cleaned_so_the_email_is_still_sent(stored: str, shown: str | None) -> None:
     """A stored name from before the text rules never stops an email: control characters become spaces."""
     assert sender_name(stored) == shown
+
+
+def change(ready: bool, pay_online: bool = True, pay_at_venue: bool = True) -> PaymentsChangeContext:
+    """Build a card payments change for a test business.
+
+    Args:
+        ready: Whether card payments started.
+        pay_online: The business offers online payment.
+        pay_at_venue: The business offers payment at the venue.
+
+    Returns:
+        The context.
+    """
+    return PaymentsChangeContext(
+        ready=ready,
+        business_name="Fade & Co <b>",
+        recipient="owner@example.com",
+        pay_online=pay_online,
+        pay_at_venue=pay_at_venue,
+        payments_page="https://app.example.com/app/payments/",
+    )
+
+
+@pytest.mark.parametrize(
+    ("pay_online", "pay_at_venue", "expected"),
+    [
+        (True, True, "They can still book, and pay at the venue"),
+        (True, False, "Paid services can't be booked until card payments are back"),
+        (False, True, "Nothing changes for them: you don't offer online payment"),
+    ],
+)
+def test_the_stopped_email_says_what_customers_can_still_do(
+    pay_online: bool, pay_at_venue: bool, expected: str
+) -> None:
+    """The stopped email fits how the business takes payment, and points to the Payments page."""
+    message = payments_change_message(change(False, pay_online, pay_at_venue))
+    assert message.to == "owner@example.com" and message.reply_to is None
+    assert message.subject == "Card payments have stopped for Fade & Co <b>"
+    assert expected in message.text and "Continue with Stripe" in message.text
+    assert "https://app.example.com/app/payments/" in message.text
+    assert "<b>" not in message.html and "Fade &amp; Co &lt;b&gt;" in message.html
+
+
+@pytest.mark.parametrize(
+    ("pay_online", "expected"),
+    [
+        (True, "They can pay by card when they book a paid service"),
+        (False, "switch on online payment on your Payments page"),
+    ],
+)
+def test_the_started_email_says_whether_customers_can_pay_by_card_yet(pay_online: bool, expected: str) -> None:
+    """The started email tells an owner who has not switched online payment on how to do it."""
+    message = payments_change_message(change(True, pay_online))
+    assert message.subject == "Card payments are on for Fade & Co <b>"
+    assert expected in message.text
+    assert message.text.endswith("Sent by GritNations.\n") and "Sent by GritNations." in message.html
 
 
 def test_every_email_has_a_head_naming_its_character_set_and_title() -> None:
