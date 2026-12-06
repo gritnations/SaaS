@@ -58,6 +58,12 @@ class ProviderUnavailableError(PaymentError):
     """Raised when the provider could not be reached or refused a request. The message holds no secret."""
 
 
+class ProviderNotSettledError(ProviderUnavailableError):
+    """Raised when a notification says an account can take payments but the provider's own answer, asked now, still
+    says it cannot. The provider's answer can trail its notification by a few seconds, so the notification is sent
+    again. The message holds no secret."""
+
+
 def is_valid_order_reference(value: str) -> bool:
     """Check an order reference against :data:`ORDER_REFERENCE_PATTERN`.
 
@@ -183,7 +189,7 @@ class SubscriptionState(BaseModel):
 class AccountEvent(BaseModel):
     """A verified notification that a business's payment account changed.
 
-    It says only which account to look at. Whether the account can take payments is read from the provider
+    It says which account to look at. Whether the account can take payments is read from the provider
     when the notification is applied, so a late, repeated or out-of-order notification cannot set an old state.
 
     Attributes:
@@ -192,6 +198,9 @@ class AccountEvent(BaseModel):
         live: ``True`` only when the event describes a live account.
         account_id: The business's payment account the notification came from.
         event_id: The provider's own identifier for this notification, or ``None`` when it sends none.
+        card_payments_active: What the notification itself says about card payments: ``True`` when it reports them
+            active, ``False`` when it reports anything else, ``None`` when it does not say. It never sets readiness; it
+            only tells the service that the provider's answer is expected to agree.
     """
 
     model_config = STRICT
@@ -201,6 +210,7 @@ class AccountEvent(BaseModel):
     live: bool
     account_id: ProviderId
     event_id: ProviderId | None = None
+    card_payments_active: bool | None = None
 
 
 class IgnoredEvent(BaseModel):

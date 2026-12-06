@@ -34,7 +34,7 @@ import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Annotated, Any, Protocol, get_args
+from typing import Annotated, Any, NamedTuple, Protocol, get_args
 
 import psycopg
 from psycopg import errors
@@ -55,6 +55,7 @@ from payments.base import (
     AccountPayments,
     BookingPaymentEvent,
     BookingRefunds,
+    ProviderNotSettledError,
     ProviderUnavailableError,
     SubscriptionEvent,
 )
@@ -256,6 +257,20 @@ class PaymentsBackend(Protocol):
         ...
 
 
+class _Refreshed(NamedTuple):
+    """The outcome of asking the provider whether a payment account can take payments.
+
+    Attributes:
+        ready: Whether the account can take payments now.
+        changed: Whether that changed the stored value.
+        known: Whether the account belongs to a business.
+    """
+
+    ready: bool
+    changed: bool
+    known: bool
+
+
 class PaymentService:
     """Payment accounts and payment events, backed by PostgreSQL and one payment provider."""
 
@@ -333,12 +348,12 @@ class PaymentService:
         ready = business.payments_enabled
         if business.payment_account_id is not None:
             try:
-                ready = self._refresh(business.payment_account_id)[0]
+                ready = self._refresh(business.payment_account_id).ready
             except ProviderUnavailableError:
                 ready = business.payments_enabled
         return self._settings_of(business, ready)
 
-    def _refresh(self, account_id: str) -> tuple[bool, bool]:
+    def _refresh(self, account_id: str) -> _Refreshed:
         """Ask the provider whether the account can take payments, save the answer and email the owner on a change.
 
         The business row is locked while the provider is asked, so concurrent refreshes are applied one after the
@@ -349,8 +364,9 @@ class PaymentService:
             account_id: The business's payment account.
 
         Returns:
-            ``(ready, changed)``: whether the account can take payments now, and whether that changed the stored
-            value. ``(False, False)`` when the account belongs to no business; the provider is not asked.
+            Whether the account can take payments now, whether that changed the stored value, and whether it belongs
+            to a business. An account that belongs to no business is ``ready=False, changed=False, known=False``;
+            the provider is not asked.
 
         Raises:
             payments.base.ProviderUnavailableError: If the provider could not be asked. Nothing changes.
@@ -364,7 +380,7 @@ class PaymentService:
                     (account_id,),
                 ).fetchone()
                 if row is None:
-                    return False, False
+                    return _Refreshed(ready=False, changed=False, known=False)
                 business_id, before = str(row[0]), bool(row[1])
                 ready = self._provider.can_take_payments(account_id)
                 if ready != before:
@@ -376,13 +392,15 @@ class PaymentService:
             LOGGER.info("payment account readiness changed ready=%s", ready)
             if self._notifier is not None:
                 self._notifier.payments_changed(changed, ready, f"{self._site_url}/app/payments/")
-        return ready, changed is not None
+        return _Refreshed(ready=ready, changed=changed is not None, known=True)
 
     def refresh_account(self, event: AccountEvent) -> bool:
         """Refresh a business's readiness after the provider said its payment account changed.
 
-        The event only names the account: the account's state is read from the provider now. An account that
-        belongs to no business is ignored, and a repeat finds nothing to change.
+        The event names the account: the account's state is read from the provider now. An account that
+        belongs to no business is ignored, and a repeat finds nothing to change. When the event says card payments
+        are active but the provider's answer, asked now, still says they are not, nothing is saved and the event is
+        sent again: the provider's answer can trail its event by a few seconds, and no later event may follow.
 
         Args:
             event: A verified account event.
@@ -391,10 +409,22 @@ class PaymentService:
             ``True`` when the business's readiness changed.
 
         Raises:
+            payments.base.ProviderNotSettledError: If the event says card payments are active and the provider's
+                answer says they are not, so it sends the event again.
             payments.base.ProviderUnavailableError: If the provider could not be asked, so it sends the event again.
             postgres.DatabaseUnavailableError: If the database cannot be reached, so the provider sends it again.
         """
-        return self._refresh(event.account_id)[1]
+        result = self._refresh(event.account_id)
+        LOGGER.info(
+            "payment account event checked known=%s event_says_active=%s ready=%s changed=%s",
+            result.known,
+            event.card_payments_active,
+            result.ready,
+            result.changed,
+        )
+        if result.known and event.card_payments_active and not result.ready:
+            raise ProviderNotSettledError("The account is not yet active when asked.")
+        return result.changed
 
     def _settings_of(
         self, business: _PaymentRow, ready: bool, pay_online: bool | None = None, pay_at_venue: bool | None = None

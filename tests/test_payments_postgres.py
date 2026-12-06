@@ -36,6 +36,7 @@ from payments.base import (
     BookingPaymentEvent,
     CheckoutOrder,
     HostedCheckout,
+    ProviderNotSettledError,
     ProviderUnavailableError,
 )
 from postgres import Database, DatabaseSettings
@@ -690,16 +691,23 @@ def enabled(world: World) -> bool:
     return bool(found[0])
 
 
-def changed_event(world: World) -> AccountEvent:
+def changed_event(world: World, says_active: bool | None = None) -> AccountEvent:
     """Build a verified account event for the business's payment account.
 
     Args:
         world: The temporary business.
+        says_active: What the event itself says about card payments: ``True`` active, ``False`` not, ``None`` nothing.
 
     Returns:
         The event.
     """
-    return AccountEvent(provider="stripe", live=False, account_id=account(world), event_id="evt_test_account")
+    return AccountEvent(
+        provider="stripe",
+        live=False,
+        account_id=account(world),
+        event_id="evt_test_account",
+        card_payments_active=says_active,
+    )
 
 
 def test_an_account_change_refreshes_readiness_and_emails_the_owner_once_per_change(world: World) -> None:
@@ -744,3 +752,41 @@ def test_an_account_change_when_stripe_cannot_be_asked_changes_nothing(world: Wo
     with pytest.raises(ProviderUnavailableError):
         world.payments.refresh_account(changed_event(world))
     assert enabled(world) is True and changes(world) == []
+
+
+def test_an_event_that_says_active_while_stripe_still_says_not_is_retried_then_applied_once(world: World) -> None:
+    """Stripe's event can arrive before its own answer catches up: nothing is saved or sent, and the retry applies it."""
+    page = f"{SITE}/app/payments/"
+    world.provider.ready = False
+    assert world.payments.refresh_account(changed_event(world)) is True
+    assert enabled(world) is False and [event[0] for event in changes(world)] == ["payments_stopped"]
+    with pytest.raises(ProviderNotSettledError):
+        world.payments.refresh_account(changed_event(world, says_active=True))
+    assert enabled(world) is False and [event[0] for event in changes(world)] == ["payments_stopped"]
+    world.provider.ready = True
+    assert world.payments.refresh_account(changed_event(world, says_active=True)) is True
+    assert world.payments.refresh_account(changed_event(world, says_active=True)) is False
+    business = changes(world)[0][1]
+    assert changes(world) == [("payments_stopped", business, page), ("payments_started", business, page)]
+
+
+def test_an_event_that_says_active_is_not_retried_when_stripe_agrees_or_the_event_says_otherwise(world: World) -> None:
+    """Only a disagreement is retried: agreement, an event that is not about activation, and no claim all answer."""
+    assert world.payments.refresh_account(changed_event(world, says_active=True)) is False
+    world.provider.ready = False
+    assert world.payments.refresh_account(changed_event(world, says_active=False)) is True
+    assert world.payments.refresh_account(changed_event(world, says_active=False)) is False
+    assert world.payments.refresh_account(changed_event(world, says_active=None)) is False
+
+
+def test_an_event_that_says_active_for_an_unknown_account_is_ignored_not_retried(world: World) -> None:
+    """An account that belongs to no business is never retried, whatever the event says."""
+    event = AccountEvent(
+        provider="stripe",
+        live=False,
+        account_id="acct_1Unknown" + secrets.token_hex(4),
+        card_payments_active=True,
+    )
+    world.provider.ready = False
+    assert world.payments.refresh_account(event) is False
+    assert world.provider.asked == [] and enabled(world) is True and changes(world) == []

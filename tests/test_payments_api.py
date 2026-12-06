@@ -21,7 +21,7 @@ from booking.availability import Slot
 from booking.payments import InvalidOptionsError, PaymentSettings, PlanRequiredError
 from booking.service import Business, Confirmation, DayAvailability, NotFoundError, Service
 from main import create_app
-from payments.base import PaymentEvent, ProviderUnavailableError
+from payments.base import PaymentEvent, ProviderNotSettledError, ProviderUnavailableError
 from payments.stripe import StripeConfigError
 from postgres import DatabaseUnavailableError
 
@@ -378,7 +378,10 @@ def test_a_verified_account_change_refreshes_the_business_readiness() -> None:
     assert payments.calls[0][1][0].account_id == ACCOUNT
 
 
-@pytest.mark.parametrize("failure", [ProviderUnavailableError("down"), DatabaseUnavailableError("down")])
+@pytest.mark.parametrize(
+    "failure",
+    [ProviderUnavailableError("down"), ProviderNotSettledError("not yet"), DatabaseUnavailableError("down")],
+)
 def test_an_account_change_is_retried_when_stripe_or_the_database_cannot_be_reached(failure: Exception) -> None:
     """When the account's state cannot be read or saved, the answer is 503, so Stripe sends the notice again."""
     body = account_event()
