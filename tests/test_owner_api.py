@@ -1186,3 +1186,37 @@ def test_a_move_to_a_time_that_is_not_open_is_a_conflict() -> None:
     )
     assert response.status_code == 409
     assert response.json()["detail"] == "That time is not available."
+
+
+def test_a_booking_shows_when_its_reminders_were_sent_in_the_business_time_zone() -> None:
+    """Send times are given in the business's time zone; a reminder given up on is flagged as failed."""
+    reminded = BOOKING.model_copy(
+        update={
+            "reminder_sent_at": datetime(2026, 10, 19, 8, 30, tzinfo=UTC),
+            "reminder_early_failed": True,
+        }
+    )
+
+    class Reminded(FakeOwners):
+        """Answers with a booking that has had a reminder."""
+
+        def booking_by_reference(self, account: str, slug: str, reference: str) -> tuple[Business, OwnerBooking]:
+            """Return the reminded booking.
+
+            Args:
+                account: The account.
+                slug: Business slug.
+                reference: Booking reference.
+
+            Returns:
+                The business and the booking.
+            """
+            return BUSINESS, reminded
+
+    body = signed_in(Reminded()).get(f"/owner/businesses/example/bookings/{BOOKING.reference}", headers=GOOD).json()
+    assert body["reminder_sent_at"] == "2026-10-19T09:30:00+01:00"
+    assert (body["reminder_failed"], body["reminder_early_sent_at"], body["reminder_early_failed"]) == (
+        False,
+        None,
+        True,
+    )

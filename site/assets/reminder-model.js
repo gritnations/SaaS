@@ -74,3 +74,20 @@ export function saveProblem(status, data) {
   if (status === 422 && data && typeof data.detail === "string") return data.detail;
   return "Your reminders couldn't be saved right now. Please try again.";
 }
+
+/**
+ * The reminder rows shown in a booking's details: when each reminder was sent, or that it was not or failed.
+ * @param {object} booking The booking, as the server sends it.
+ * @param {(iso: string) => string} format Turns a time into the words shown.
+ * @returns {Array<[string, string]>} Label and value pairs. None for a booking that is not confirmed. The earlier
+ *   reminder shows only once it was sent or failed, because most bookings never get one.
+ */
+export function reminderRows(booking, format) {
+  if (!booking || booking.status !== "confirmed") return [];
+  const value = (sentAt, failed) => (sentAt ? format(sentAt) : failed ? "Failed" : "Not sent");
+  const rows = [["Reminder sent", value(booking.reminder_sent_at, booking.reminder_failed === true)]];
+  if (booking.reminder_early_sent_at || booking.reminder_early_failed === true) {
+    rows.push(["Earlier reminder sent", value(booking.reminder_early_sent_at, booking.reminder_early_failed === true)]);
+  }
+  return rows;
+}

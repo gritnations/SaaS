@@ -30,7 +30,7 @@ from test_manage_postgres import URL_ENV, RecordingMailer, World, book, world  #
 
 from booking import notify
 from booking.notify import Notifier
-from booking.owner import InvalidChangeError, OwnerService, ReminderChanges
+from booking.owner import InvalidChangeError, OwnerBooking, OwnerService, ReminderChanges
 from booking.reminders import _CLAIM, BATCH_SIZE, MAX_ATTEMPTS, REMINDER_LEAD, ReminderService
 from booking.service import NotFoundError
 from postgres import Database, DatabaseSettings
@@ -585,3 +585,62 @@ def test_owners_change_reminders_within_their_plan(shop: Shop) -> None:
         limited.close()
         with shop.database.connection() as connection:
             connection.execute("DELETE FROM business_members WHERE business_id = %s", (shop.business_id,))
+
+
+def owner_view(shop: Shop, booking_id: str) -> OwnerBooking:
+    """Read one booking as its business's owner sees it, through the API role's privileges.
+
+    Args:
+        shop: The test business.
+        booking_id: The booking's id.
+
+    Returns:
+        The owner's view of the booking.
+    """
+    account = str(uuid.uuid4())
+    with shop.database.connection() as connection:
+        slug = connection.execute("SELECT slug FROM businesses WHERE id = %s", (shop.business_id,)).fetchone()
+        reference = connection.execute("SELECT reference FROM bookings WHERE id = %s", (booking_id,)).fetchone()
+        assert slug is not None and reference is not None
+        connection.execute(
+            "INSERT INTO business_members (business_id, user_id, role) VALUES (%s, %s, 'owner') "
+            "ON CONFLICT DO NOTHING",
+            (shop.business_id, account),
+        )
+    limited = LimitedDatabase(DatabaseSettings.from_env({"DATABASE_URL": os.environ[URL_ENV]}))
+    try:
+        return OwnerService(limited).booking_by_reference(account, slug[0], reference[0])[1]
+    finally:
+        limited.close()
+
+
+def test_the_owner_sees_whether_each_reminder_was_sent_or_failed(shop: Shop) -> None:
+    """A sent reminder shows its time, a reminder given up on shows as failed, and one not yet due shows neither."""
+    sent = add(shop, 23 * HOUR)
+    shop.reminders.run()
+    waiting = add(shop, 5 * DAY)
+    seen = owner_view(shop, sent)
+    assert seen.reminder_sent_at is not None and seen.reminder_failed is False
+    assert (seen.reminder_early_sent_at, seen.reminder_early_failed) == (None, False)
+    assert (owner_view(shop, waiting).reminder_sent_at, owner_view(shop, waiting).reminder_failed) == (None, False)
+    failing = add(shop, 22 * HOUR)
+    shop.mailer.fail = True
+    for _ in range(MAX_ATTEMPTS):
+        shop.reminders.run()
+    seen = owner_view(shop, failing)
+    assert seen.reminder_sent_at is None and seen.reminder_failed is True
+
+
+def test_a_moved_booking_does_not_show_the_reminder_sent_for_its_old_time(shop: Shop) -> None:
+    """After a move, the old send time is not shown until a reminder is sent for the new time."""
+    booking = add(shop, 23 * HOUR)
+    shop.reminders.run()
+    assert owner_view(shop, booking).reminder_sent_at is not None
+    with shop.database.connection() as connection:
+        connection.execute(
+            "UPDATE bookings SET starts_at = starts_at + interval '3 days', ends_at = ends_at + interval '3 days', "
+            "blocked_until = blocked_until + interval '3 days', moved_at = now(), reminder_attempts = 0 WHERE id = %s",
+            (booking,),
+        )
+    moved = owner_view(shop, booking)
+    assert (moved.reminder_sent_at, moved.reminder_failed) == (None, False)

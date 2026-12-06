@@ -13,6 +13,7 @@ import {
   noteProblem,
   reminderChanges,
   reminderForm,
+  reminderRows,
   saveProblem,
 } from "../site/assets/reminder-model.js";
 
@@ -74,4 +75,32 @@ test("save failures get words the owner can act on", () => {
   );
   assert.match(saveProblem(500, null), /couldn't be saved/);
   assert.match(saveProblem(0, null), /couldn't be saved/);
+});
+
+const shown = (iso) => `at ${iso}`;
+const confirmed = { status: "confirmed", reminder_sent_at: null, reminder_failed: false };
+
+test("a confirmed booking shows when its reminder was sent, that it failed, or that it was not sent", () => {
+  assert.deepEqual(reminderRows({ ...confirmed, reminder_sent_at: "2026-10-19T08:30:00+01:00" }, shown), [
+    ["Reminder sent", "at 2026-10-19T08:30:00+01:00"],
+  ]);
+  assert.deepEqual(reminderRows({ ...confirmed, reminder_failed: true }, shown), [["Reminder sent", "Failed"]]);
+  assert.deepEqual(reminderRows(confirmed, shown), [["Reminder sent", "Not sent"]]);
+});
+
+test("the earlier reminder shows only once it was sent or failed", () => {
+  assert.equal(reminderRows(confirmed, shown).length, 1);
+  assert.deepEqual(reminderRows({ ...confirmed, reminder_early_sent_at: "2026-10-17T08:30:00+01:00" }, shown)[1], [
+    "Earlier reminder sent",
+    "at 2026-10-17T08:30:00+01:00",
+  ]);
+  assert.deepEqual(reminderRows({ ...confirmed, reminder_early_failed: true }, shown)[1], [
+    "Earlier reminder sent",
+    "Failed",
+  ]);
+});
+
+test("a booking that is not confirmed, or an answer in the wrong shape, shows no reminder rows", () => {
+  assert.deepEqual(reminderRows({ ...confirmed, status: "cancelled" }, shown), []);
+  assert.deepEqual(reminderRows(null, shown), []);
 });
