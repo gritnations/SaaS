@@ -91,6 +91,26 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _card_payments_claim(event: Any) -> bool | None:
+    """Read what an ``account.updated`` event itself says about the account's card payments.
+
+    The answer never sets readiness. It only tells the service that Stripe's answer, asked when the event is applied,
+    is expected to agree.
+
+    Args:
+        event: The verified ``account.updated`` event.
+
+    Returns:
+        ``True`` when the event reports the card payments capability active, ``False`` when it reports any other
+        state, ``None`` when the event does not carry the capability.
+    """
+    data: Any = getattr(getattr(event, "data", None), "object", None)
+    account: dict[str, Any] = data.to_dict() if hasattr(data, "to_dict") else {}
+    capabilities = account.get("capabilities")
+    state = capabilities.get("card_payments") if isinstance(capabilities, dict) else None
+    return None if not isinstance(state, str) else state == "active"
+
+
 @dataclass(frozen=True)
 class _LastPayment:
     """What a business last paid for its plan, as read from Stripe for one cancellation.
@@ -700,7 +720,13 @@ class StripeProvider:
         if event.type == "charge.refunded":
             return self._refund_event(event, live, account_id)
         if event.type == "account.updated":
-            return self._checked(AccountEvent, live, account_id=account_id, event_id=_text(getattr(event, "id", None)))
+            return self._checked(
+                AccountEvent,
+                live,
+                account_id=account_id,
+                event_id=_text(getattr(event, "id", None)),
+                card_payments_active=_card_payments_claim(event),
+            )
         if event.type not in (*_PAID_EVENTS, "checkout.session.async_payment_failed", "checkout.session.expired"):
             return IgnoredEvent(provider="stripe", live=live)
         data = event.data.object

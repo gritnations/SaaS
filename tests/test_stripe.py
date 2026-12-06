@@ -481,11 +481,12 @@ def test_a_signed_checkout_notification_that_does_not_fit_the_contract_is_ignore
         assert str(value).upper() not in caplog.text.upper()
 
 
-def account_event(account: str | None = ACCOUNT) -> bytes:
+def account_event(account: str | None = ACCOUNT, capabilities: dict[str, str] | None = None) -> bytes:
     """Build an ``account.updated`` event body.
 
     Args:
         account: The connected account it came from.
+        capabilities: The capabilities the account object reports, or ``None`` to leave them out.
 
     Returns:
         The JSON body.
@@ -498,9 +499,35 @@ def account_event(account: str | None = ACCOUNT) -> bytes:
         "created": int(time.time()),
         "api_version": "2026-08-26.dahlia",
         "account": account,
-        "data": {"object": {"id": account or "acct_platform", "object": "account"}},
+        "data": {
+            "object": {
+                "id": account or "acct_platform",
+                "object": "account",
+                **({"capabilities": capabilities} if capabilities is not None else {}),
+            }
+        },
     }
     return json.dumps(payload).encode()
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "expected"),
+    [
+        ({"card_payments": "active", "transfers": "active"}, True),
+        ({"card_payments": "inactive"}, False),
+        ({"card_payments": "pending"}, False),
+        ({"transfers": "active"}, None),
+        (None, None),
+    ],
+)
+def test_an_account_change_carries_what_the_event_says_about_card_payments(
+    capabilities: dict[str, str] | None, expected: bool | None
+) -> None:
+    """The event's own card payments claim is kept: ``True`` active, ``False`` anything else, ``None`` not said."""
+    body = account_event(capabilities=capabilities)
+    parsed = provider().parse_webhook(sign(body), body)
+    assert isinstance(parsed, AccountEvent)
+    assert parsed.card_payments_active is expected
 
 
 def test_an_account_change_names_only_the_account_it_came_from() -> None:
