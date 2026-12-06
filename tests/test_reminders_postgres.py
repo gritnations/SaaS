@@ -645,7 +645,7 @@ def test_the_owner_sees_whether_each_reminder_was_sent_or_failed(shop: Shop) -> 
         assert (seen.reminder_early_sent_at, seen.reminder_early_failed) == (None, False)
         not_due = view(waiting)
         assert (not_due.reminder_sent_at, not_due.reminder_failed) == (None, False)
-        failing = add(shop, 22 * HOUR)
+        failing = add(shop, 21 * HOUR)
         shop.mailer.fail = True
         for _ in range(MAX_ATTEMPTS):
             shop.reminders.run()
