@@ -20,7 +20,8 @@ import os
 import secrets
 import string
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -587,31 +588,50 @@ def test_owners_change_reminders_within_their_plan(shop: Shop) -> None:
             connection.execute("DELETE FROM business_members WHERE business_id = %s", (shop.business_id,))
 
 
-def owner_view(shop: Shop, booking_id: str) -> OwnerBooking:
-    """Read one booking as its business's owner sees it, through the API role's privileges.
+@contextmanager
+def owner_reading(shop: Shop) -> Iterator[Callable[[str], OwnerBooking]]:
+    """Make one owner for the test business, and give a reader of bookings as that owner sees them.
+
+    The reads go through the API role's privileges. A business has one owner, so the owner is added once and
+    removed on the way out, before the fixture removes the business.
 
     Args:
         shop: The test business.
-        booking_id: The booking's id.
 
-    Returns:
-        The owner's view of the booking.
+    Yields:
+        A function that takes a booking's id and returns the owner's view of it.
     """
     account = str(uuid.uuid4())
     with shop.database.connection() as connection:
-        slug = connection.execute("SELECT slug FROM businesses WHERE id = %s", (shop.business_id,)).fetchone()
-        reference = connection.execute("SELECT reference FROM bookings WHERE id = %s", (booking_id,)).fetchone()
-        assert slug is not None and reference is not None
+        row = connection.execute("SELECT slug FROM businesses WHERE id = %s", (shop.business_id,)).fetchone()
+        assert row is not None
+        slug = row[0]
         connection.execute(
-            "INSERT INTO business_members (business_id, user_id, role) VALUES (%s, %s, 'owner') "
-            "ON CONFLICT DO NOTHING",
+            "INSERT INTO business_members (business_id, user_id, role) VALUES (%s, %s, 'owner')",
             (shop.business_id, account),
         )
     limited = LimitedDatabase(DatabaseSettings.from_env({"DATABASE_URL": os.environ[URL_ENV]}))
+
+    def read(booking_id: str) -> OwnerBooking:
+        """Read one booking as the owner sees it.
+
+        Args:
+            booking_id: The booking's id.
+
+        Returns:
+            The owner's view of the booking.
+        """
+        with shop.database.connection() as connection:
+            row = connection.execute("SELECT reference FROM bookings WHERE id = %s", (booking_id,)).fetchone()
+        assert row is not None
+        return OwnerService(limited).booking_by_reference(account, slug, row[0])[1]
+
     try:
-        return OwnerService(limited).booking_by_reference(account, slug[0], reference[0])[1]
+        yield read
     finally:
         limited.close()
+        with shop.database.connection() as connection:
+            connection.execute("DELETE FROM business_members WHERE business_id = %s", (shop.business_id,))
 
 
 def test_the_owner_sees_whether_each_reminder_was_sent_or_failed(shop: Shop) -> None:
@@ -619,28 +639,32 @@ def test_the_owner_sees_whether_each_reminder_was_sent_or_failed(shop: Shop) -> 
     sent = add(shop, 23 * HOUR)
     shop.reminders.run()
     waiting = add(shop, 5 * DAY)
-    seen = owner_view(shop, sent)
-    assert seen.reminder_sent_at is not None and seen.reminder_failed is False
-    assert (seen.reminder_early_sent_at, seen.reminder_early_failed) == (None, False)
-    assert (owner_view(shop, waiting).reminder_sent_at, owner_view(shop, waiting).reminder_failed) == (None, False)
-    failing = add(shop, 22 * HOUR)
-    shop.mailer.fail = True
-    for _ in range(MAX_ATTEMPTS):
-        shop.reminders.run()
-    seen = owner_view(shop, failing)
-    assert seen.reminder_sent_at is None and seen.reminder_failed is True
+    with owner_reading(shop) as view:
+        seen = view(sent)
+        assert seen.reminder_sent_at is not None and seen.reminder_failed is False
+        assert (seen.reminder_early_sent_at, seen.reminder_early_failed) == (None, False)
+        not_due = view(waiting)
+        assert (not_due.reminder_sent_at, not_due.reminder_failed) == (None, False)
+        failing = add(shop, 22 * HOUR)
+        shop.mailer.fail = True
+        for _ in range(MAX_ATTEMPTS):
+            shop.reminders.run()
+        seen = view(failing)
+        assert seen.reminder_sent_at is None and seen.reminder_failed is True
 
 
 def test_a_moved_booking_does_not_show_the_reminder_sent_for_its_old_time(shop: Shop) -> None:
     """After a move, the old send time is not shown until a reminder is sent for the new time."""
     booking = add(shop, 23 * HOUR)
     shop.reminders.run()
-    assert owner_view(shop, booking).reminder_sent_at is not None
-    with shop.database.connection() as connection:
-        connection.execute(
-            "UPDATE bookings SET starts_at = starts_at + interval '3 days', ends_at = ends_at + interval '3 days', "
-            "blocked_until = blocked_until + interval '3 days', moved_at = now(), reminder_attempts = 0 WHERE id = %s",
-            (booking,),
-        )
-    moved = owner_view(shop, booking)
-    assert (moved.reminder_sent_at, moved.reminder_failed) == (None, False)
+    with owner_reading(shop) as view:
+        assert view(booking).reminder_sent_at is not None
+        with shop.database.connection() as connection:
+            connection.execute(
+                "UPDATE bookings SET starts_at = starts_at + interval '3 days', "
+                "ends_at = ends_at + interval '3 days', blocked_until = blocked_until + interval '3 days', "
+                "moved_at = now(), reminder_attempts = 0 WHERE id = %s",
+                (booking,),
+            )
+        moved = view(booking)
+        assert (moved.reminder_sent_at, moved.reminder_failed) == (None, False)
