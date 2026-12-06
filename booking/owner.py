@@ -1560,10 +1560,10 @@ class OwnerService:
             NotFoundError: If the account does not manage the business, or there is no email sender here.
             TooManyRequestsError: If the business has already sent :data:`REMINDER_TESTS_PER_HOUR` in the last hour.
         """
-        if self._notifier is None:
-            raise NotFoundError("Reminders are not available here.")
         with self._database.connection() as connection:
             business = self._member_business(connection, account, slug)
+            if self._notifier is None:
+                raise NotFoundError("Reminders are not available here.")
             connection.execute("SELECT 1 FROM businesses WHERE id = %s FOR UPDATE", (business.id,))
             row: Any = connection.execute(
                 "SELECT count(*) FROM reminder_tests WHERE business_id = %s AND created_at > now() - interval '1 hour'",

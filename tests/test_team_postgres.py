@@ -373,6 +373,8 @@ def calls(shop: Shop) -> dict[str, Callable[[str], object]]:
         "update_settings": lambda a: o.update_settings(a, s, SettingsChanges(window_days=20)),
         "reminder_settings": lambda a: o.reminder_settings(a, s),
         "update_reminder_settings": lambda a: o.update_reminder_settings(a, s, ReminderChanges(day_enabled=True)),
+        "preview_reminder": lambda a: o.preview_reminder(a, s, None),
+        "send_reminder_test": lambda a: o.send_reminder_test(a, s, "me@example.com", None),
         "setup_state": lambda a: o.setup_state(a, s),
         "update_setup_state": lambda a: o.update_setup_state(a, s, SetupChanges(hidden=True)),
         "open_times": lambda a: o.open_times(a, s, "hour", shop.day, 1),

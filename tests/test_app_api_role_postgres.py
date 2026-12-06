@@ -46,6 +46,7 @@ EXPECTED = {
     "booking_looks": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "business_logos": {"SELECT", "INSERT", "DELETE"},
     "trial_notices": {"SELECT", "INSERT", "UPDATE"},
+    "reminder_tests": {"SELECT", "INSERT"},
 }
 ALL_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 
