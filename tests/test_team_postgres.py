@@ -197,6 +197,7 @@ def shop() -> Iterator[Shop]:
         with database.connection() as connection:
             for table in (
                 "email_log",
+                "reminder_tests",
                 "team_invitations",
                 "time_off",
                 "bookings",
