@@ -32,7 +32,7 @@ import html
 import logging
 import re
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal, get_args
 from zoneinfo import ZoneInfo
 
@@ -74,6 +74,15 @@ PLATFORM_NAME = "GritNations"
 
 ReminderKind = Literal["reminder", "reminder_early"]
 """The 24-hour reminder, or the earlier one. Values of ``email_log.kind``."""
+
+REMINDER_TEST_KIND = "reminder_test"
+"""The ``email_log.kind`` of a test reminder an owner sent to themselves."""
+
+SAMPLE_CUSTOMER_NAME = "Alex Sample"
+"""The customer's name in a sample reminder."""
+
+SAMPLE_SERVICE_NAME = "Your service"
+"""The service in a sample reminder, when the business has none yet."""
 
 ReminderOutcome = Literal["sent", "skipped", "failed", "dropped"]
 """What happened to one reminder: see :meth:`Notifier.reminder`."""
@@ -1154,12 +1163,14 @@ class Notifier:
                 continue
             self._record(business_id, booking_id, kind, role, "sent", provider_id, "")
 
-    def _deliver(self, business_id: str, booking_id: str, kind: str, role: str, message: Message) -> ReminderOutcome:
+    def _deliver(
+        self, business_id: str, booking_id: str | None, kind: str, role: str, message: Message
+    ) -> ReminderOutcome:
         """Send one message about a booking and record the attempt. Never raises.
 
         Args:
             business_id: The business.
-            booking_id: The booking.
+            booking_id: The booking, or ``None`` for an email that concerns no booking.
             kind: The email's kind, a value of ``email_log.kind``.
             role: ``customer`` or ``owner``.
             message: The email.
@@ -1283,6 +1294,74 @@ class Notifier:
             return "failed"
         self._record(business_id, booking_id, kind, "customer", "sent", provider_id, "")
         return "sent"
+
+    def sample_reminder(self, business_id: str, to: str, note: str | None) -> Message | None:
+        """Build the reminder a customer would get, for a made-up booking, using the given note.
+
+        The booking is invented (a sample customer, the business's first active service, tomorrow at this time) and
+        is never stored. Everything else is read from the business as it is now.
+
+        Args:
+            business_id: The business.
+            to: Where the message is addressed.
+            note: The note to show, typed but not necessarily saved, or ``None`` for no note.
+
+        Returns:
+            The message, or ``None`` when the business is gone.
+        """
+        with self._database.connection() as connection:
+            row: Any = connection.execute(
+                "SELECT z.name, z.slug, z.time_zone, z.contact_email, z.meeting_link, z.currency, "
+                "(SELECT s.name FROM services s WHERE s.business_id = z.id AND s.active ORDER BY s.sort_order, s.name LIMIT 1) "
+                "FROM businesses z WHERE z.id = %s",
+                (business_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        start = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) + timedelta(days=1)
+        context = Context(
+            kind="confirmed",
+            business_name=row[0],
+            business_slug=row[1],
+            time_zone=row[2],
+            contact_email=row[3],
+            meeting_link=row[4],
+            reference="SAMPLE0000",
+            service_name=row[6] or SAMPLE_SERVICE_NAME,
+            starts_at=start,
+            ends_at=start + timedelta(hours=1),
+            customer_name=SAMPLE_CUSTOMER_NAME,
+            customer_email=to,
+            customer_phone=None,
+            customer_note=None,
+            cancelled_by=None,
+            sequence=0,
+            manage_url=None,
+            currency=str(row[5]).strip(),
+            reminder_note=note or None,
+        )
+        return reminder_message(context)
+
+    def send_reminder_test(self, business_id: str, to: str, note: str | None) -> ReminderOutcome:
+        """Send the sample reminder to one address and record it. Never raises.
+
+        Args:
+            business_id: The business.
+            to: The owner's own sign-in address; the caller decides it, never the request body.
+            note: The note to show, or ``None``.
+
+        Returns:
+            ``sent``, ``skipped`` when email is not configured, ``failed``, or ``dropped`` when the business is
+            gone or the message could not be built.
+        """
+        try:
+            message = self.sample_reminder(business_id, to, note)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("test reminder not built (%s)", type(exc).__name__)
+            return "dropped"
+        if message is None:
+            return "dropped"
+        return self._deliver(business_id, None, REMINDER_TEST_KIND, "owner", message)
 
     def payments_changed(self, business_id: str, ready: bool, payments_page: str) -> None:
         """Tell the owner that the business's card payments stopped or started. Never raises.

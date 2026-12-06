@@ -30,7 +30,13 @@ from test_manage_postgres import URL_ENV, RecordingMailer, World, book, world  #
 
 from booking import notify
 from booking.notify import Notifier
-from booking.owner import InvalidChangeError, OwnerService, ReminderChanges
+from booking.owner import (
+    REMINDER_TESTS_PER_HOUR,
+    InvalidChangeError,
+    OwnerService,
+    ReminderChanges,
+    TooManyRequestsError,
+)
 from booking.reminders import _CLAIM, BATCH_SIZE, MAX_ATTEMPTS, REMINDER_LEAD, ReminderService
 from booking.service import NotFoundError
 from postgres import Database, DatabaseSettings
@@ -101,7 +107,7 @@ def shop() -> Iterator[Shop]:
         )
     finally:
         with database.connection() as connection:
-            for table in ("email_log", "bookings", "services"):
+            for table in ("email_log", "reminder_tests", "bookings", "services"):
                 connection.execute(f"DELETE FROM {table} WHERE business_id = %s", (business_id,))
             connection.execute("DELETE FROM businesses WHERE id = %s", (business_id,))
         database.close()
@@ -581,6 +587,42 @@ def test_owners_change_reminders_within_their_plan(shop: Shop) -> None:
             owners.reminder_settings(str(uuid.uuid4()), slug[0])
         with pytest.raises(NotFoundError):
             owners.update_reminder_settings(str(uuid.uuid4()), slug[0], ReminderChanges(day_enabled=True))
+    finally:
+        limited.close()
+        with shop.database.connection() as connection:
+            connection.execute("DELETE FROM business_members WHERE business_id = %s", (shop.business_id,))
+
+
+def test_an_owner_previews_and_tests_the_reminder_with_the_api_role(shop: Shop) -> None:
+    """The preview sends and logs nothing; test emails go to the given address, are logged, and stop after the limit."""
+    account = str(uuid.uuid4())
+    with shop.database.connection() as connection:
+        row = connection.execute("SELECT slug FROM businesses WHERE id = %s", (shop.business_id,)).fetchone()
+        assert row is not None
+        slug = str(row[0])
+        connection.execute(
+            "INSERT INTO business_members (business_id, user_id, role) VALUES (%s, %s, 'owner')",
+            (shop.business_id, account),
+        )
+    limited = LimitedDatabase(DatabaseSettings.from_env({"DATABASE_URL": os.environ[URL_ENV]}))
+    try:
+        owners = OwnerService(limited, notifier=Notifier(limited, shop.mailer, "https://book.example.com"))
+        shown = owners.preview_reminder(account, slug, "Bring <your> ID")
+        assert shown.subject == "Reminder: Hour with Test & Co"
+        assert "Bring &lt;your&gt; ID" in shown.html and "Alex Sample" in shown.html
+        assert shop.mailer.sent == [] and logged(shop) == []
+        for _ in range(REMINDER_TESTS_PER_HOUR):
+            assert owners.send_reminder_test(account, slug, "me@example.com", "Hi") == "sent"
+        assert [m.to for m in shop.mailer.sent] == ["me@example.com"] * REMINDER_TESTS_PER_HOUR
+        assert logged(shop) == [("reminder_test", "owner", "sent")] * REMINDER_TESTS_PER_HOUR
+        with pytest.raises(TooManyRequestsError):
+            owners.send_reminder_test(account, slug, "me@example.com", None)
+        assert len(shop.mailer.sent) == REMINDER_TESTS_PER_HOUR
+        stranger = str(uuid.uuid4())
+        with pytest.raises(NotFoundError):
+            owners.preview_reminder(stranger, slug, None)
+        with pytest.raises(NotFoundError):
+            owners.send_reminder_test(stranger, slug, "me@example.com", None)
     finally:
         limited.close()
         with shop.database.connection() as connection:

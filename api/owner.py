@@ -17,6 +17,8 @@ Routes:
     * ``GET`` and ``PUT /owner/businesses/{business}/hours``.
     * ``GET`` and ``PATCH /owner/businesses/{business}/settings``.
     * ``GET`` and ``PATCH /owner/businesses/{business}/reminders``: what reminder emails customers get.
+    * ``POST .../reminders/preview`` and ``POST .../reminders/test``: a sample reminder to look at, and to send to
+      the owner's own sign-in address.
     * ``GET`` and ``PATCH /owner/businesses/{business}/setup``: confirmed set-up steps.
     * ``/owner/businesses/{business}/look...``: the booking page look editor (``api.look``).
 
@@ -53,6 +55,7 @@ from booking.owner import (
     OwnerServiceRecord,
     PermissionDeniedError,
     ReminderChanges,
+    ReminderPreview,
     ReminderSettings,
     SearchResult,
     ServiceChanges,
@@ -61,6 +64,7 @@ from booking.owner import (
     SetupChanges,
     SetupState,
     TimeOff,
+    TooManyRequestsError,
 )
 from booking.payments import InvalidOptionsError, PaymentsBackend, PaymentSettings, PlanRequiredError
 from booking.refunds import RefundUnavailableError
@@ -180,6 +184,33 @@ class OwnerBackend(Protocol):
 
         Returns:
             The updated settings.
+        """
+        ...
+
+    def preview_reminder(self, account: str, slug: str, note: str | None) -> ReminderPreview:
+        """See :meth:`booking.owner.OwnerService.preview_reminder`.
+
+        Args:
+            account: The verified account identifier.
+            slug: Business slug.
+            note: The note as typed, or ``None``.
+
+        Returns:
+            The sample reminder.
+        """
+        ...
+
+    def send_reminder_test(self, account: str, slug: str, to: str, note: str | None) -> str:
+        """See :meth:`booking.owner.OwnerService.send_reminder_test`.
+
+        Args:
+            account: The verified account identifier.
+            slug: Business slug.
+            to: The owner's sign-in address.
+            note: The note as typed, or ``None``.
+
+        Returns:
+            ``sent``, ``skipped`` or ``failed``.
         """
         ...
 
@@ -1224,6 +1255,58 @@ def _setup_out(state: SetupState) -> SetupOut:
     )
 
 
+class ReminderSampleBody(BaseModel):
+    """The note to show in a sample reminder, as typed, whether or not it is saved.
+
+    Attributes:
+        note: Up to 200 characters, one line, no links. Empty or missing means no note.
+    """
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    note: Annotated[str, StringConstraints(max_length=200)] | None = None
+
+    @field_validator("note")
+    @classmethod
+    def check_note(cls, value: str | None) -> str | None:
+        """Accept a note that follows the text rules, or an empty one.
+
+        Args:
+            value: The submitted note.
+
+        Returns:
+            The cleaned note, or ``None`` when empty.
+
+        Raises:
+            TextRefusedError: If it has hidden characters or a link.
+        """
+        return clean_reminder_note(value) if value else None
+
+
+class ReminderPreviewOut(BaseModel):
+    """A sample reminder for the screen.
+
+    Attributes:
+        subject: The subject line.
+        html: The HTML body. The screen shows it in a frame that runs no scripts.
+    """
+
+    subject: str
+    html: str
+
+
+class ReminderTestOut(BaseModel):
+    """What happened to a test reminder.
+
+    Attributes:
+        status: ``sent``, ``skipped`` when email is not set up here, or ``failed``.
+        to: The address it went to: the owner's own sign-in address.
+    """
+
+    status: Literal["sent", "skipped", "failed"]
+    to: str
+
+
 def _reminders_out(settings: ReminderSettings) -> RemindersOut:
     """Convert reminder settings for the response.
 
@@ -1574,7 +1657,7 @@ def build_router(
             HTTPException: 403 not allowed for this staff member, 404 not found, 409 conflict (including a refund
                 that cannot be made automatically, and a time that is not open or was just taken),
                 422 invalid change (including a way of paying that is not available, and an idempotency key used
-                for a different request), 503 database or payment provider unreachable.
+                for a different request), 429 too many test emails, 503 database or payment provider unreachable.
         """
         try:
             return call()
@@ -1586,6 +1669,8 @@ def build_router(
             raise HTTPException(status_code=409, detail=str(exc)) from None
         except InvalidChangeError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
+        except TooManyRequestsError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from None
         except (InvalidSlotError, SlotTakenError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
         except (PaymentUnavailableError, IdempotencyKeyReuseError) as exc:
@@ -1885,6 +1970,46 @@ def build_router(
         """
         changes = body.changes()
         return _reminders_out(answer(lambda: service().update_reminder_settings(who, business, changes)))
+
+    @router.post("/businesses/{business}/reminders/preview", response_model=ReminderPreviewOut)
+    def post_reminder_preview(who: Account, business: Slug, body: ReminderSampleBody) -> ReminderPreviewOut:
+        """Show the reminder customers get, for a made-up booking, with the note as typed.
+
+        Args:
+            who: The verified account.
+            business: Business slug.
+            body: The note to show.
+
+        Returns:
+            The subject and HTML of the sample reminder.
+        """
+        shown = answer(lambda: service().preview_reminder(who, business, body.note))
+        return ReminderPreviewOut(subject=shown.subject, html=shown.html)
+
+    @router.post("/businesses/{business}/reminders/test", response_model=ReminderTestOut)
+    def post_reminder_test(
+        who: Account, business: Slug, body: ReminderSampleBody, email: Annotated[str | None, Depends(account_email)]
+    ) -> ReminderTestOut:
+        """Email the sample reminder to the signed-in owner's own address, never to an address in the request.
+
+        Args:
+            who: The verified account.
+            business: Business slug.
+            body: The note to show.
+            email: The address on the verified token.
+
+        Returns:
+            What happened, and where it went.
+
+        Raises:
+            HTTPException: 422 when the sign-in has no email address.
+        """
+        if not email:
+            raise HTTPException(status_code=422, detail="Your sign-in has no email address to send a test to.")
+        status = answer(lambda: service().send_reminder_test(who, business, email, body.note))
+        if status == "sent":
+            return ReminderTestOut(status="sent", to=email)
+        return ReminderTestOut(status="skipped" if status == "skipped" else "failed", to=email)
 
     @router.get("/businesses/{business}/settings", response_model=SettingsOut)
     def get_settings(who: Account, business: Slug) -> SettingsOut:

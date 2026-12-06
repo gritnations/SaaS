@@ -183,6 +183,10 @@ class InvalidChangeError(BookingError):
     """The change is well formed but not allowed, such as a working block that ends before it starts."""
 
 
+class TooManyRequestsError(BookingError):
+    """The business has done this too often lately, such as sending test emails."""
+
+
 class PermissionDeniedError(BookingError):
     """The account belongs to the business but may not do this."""
 
@@ -610,6 +614,20 @@ class ReminderSettings(BaseModel):
     note: StoredReminderNote | None
 
 
+class ReminderPreview(BaseModel):
+    """The reminder a customer would get, built from a made-up booking.
+
+    Attributes:
+        subject: The subject line.
+        html: The HTML body, with every interpolated value already escaped.
+    """
+
+    model_config = STRICT
+
+    subject: str
+    html: str
+
+
 class ReminderChanges(BaseModel):
     """Changes to the reminder settings. Only the fields given are changed.
 
@@ -710,6 +728,10 @@ _SETUP_STEPS = {
     "hours_checked": "hours_checked_at",
     "link_shared": "link_shared_at",
 }
+
+
+REMINDER_TESTS_PER_HOUR = 5
+"""Test reminders one business may send to its owner in an hour."""
 
 
 class OwnerService:
@@ -1498,6 +1520,62 @@ class OwnerService:
                     (*(getattr(changes, name) for name in fields), business.id),
                 )
             return self._reminder_settings(connection, business)
+
+    def preview_reminder(self, account: str, slug: str, note: OwnerReminderNote | None) -> ReminderPreview:
+        """Show the reminder customers get, using a note that may not be saved yet.
+
+        Args:
+            account: The verified account identifier.
+            slug: The business's public identifier.
+            note: The note as typed, already checked, or ``None`` for no note.
+
+        Returns:
+            The subject and HTML body of the reminder for a made-up booking.
+
+        Raises:
+            NotFoundError: If the account does not manage the business, or there is no email sender here.
+        """
+        with self._database.connection() as connection:
+            business = self._member_business(connection, account, slug)
+        if self._notifier is None:
+            raise NotFoundError("Reminders are not available here.")
+        message = self._notifier.sample_reminder(business.id, "customer@example.com", note)
+        if message is None:
+            raise NotFoundError("Business not found.")
+        return ReminderPreview(subject=message.subject, html=message.html)
+
+    def send_reminder_test(self, account: str, slug: str, to: str, note: OwnerReminderNote | None) -> str:
+        """Email the reminder, for a made-up booking, to the owner's own address.
+
+        Args:
+            account: The verified account identifier.
+            slug: The business's public identifier.
+            to: The owner's sign-in address, read from their verified token, never from the request.
+            note: The note as typed, already checked, or ``None`` for no note.
+
+        Returns:
+            ``sent``, ``skipped`` when email is not configured, or ``failed``.
+
+        Raises:
+            NotFoundError: If the account does not manage the business, or there is no email sender here.
+            TooManyRequestsError: If the business has already sent :data:`REMINDER_TESTS_PER_HOUR` in the last hour.
+        """
+        if self._notifier is None:
+            raise NotFoundError("Reminders are not available here.")
+        with self._database.connection() as connection:
+            business = self._member_business(connection, account, slug)
+            connection.execute("SELECT 1 FROM businesses WHERE id = %s FOR UPDATE", (business.id,))
+            row: Any = connection.execute(
+                "SELECT count(*) FROM reminder_tests WHERE business_id = %s AND created_at > now() - interval '1 hour'",
+                (business.id,),
+            ).fetchone()
+            if int(row[0]) >= REMINDER_TESTS_PER_HOUR:
+                raise TooManyRequestsError("You have sent several test emails. Please try again in a little while.")
+            connection.execute("INSERT INTO reminder_tests (business_id) VALUES (%s)", (business.id,))
+        outcome = self._notifier.send_reminder_test(business.id, to, note)
+        if outcome == "dropped":
+            raise NotFoundError("Business not found.")
+        return outcome
 
     @staticmethod
     def _setup_state(connection: psycopg.Connection[Any], business: Business) -> SetupState:

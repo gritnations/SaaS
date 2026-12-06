@@ -26,6 +26,7 @@ from booking.owner import (
     OwnerServiceRecord,
     PermissionDeniedError,
     ReminderChanges,
+    ReminderPreview,
     ReminderSettings,
     SearchResult,
     ServiceChanges,
@@ -34,6 +35,7 @@ from booking.owner import (
     SetupChanges,
     SetupState,
     TimeOff,
+    TooManyRequestsError,
 )
 from booking.service import (
     BookingRequest,
@@ -281,6 +283,35 @@ class FakeOwners:
         """
         self._record("update_reminder_settings", account, slug, changes)
         return REMINDERS
+
+    def preview_reminder(self, account: str, slug: str, note: str | None) -> ReminderPreview:
+        """Return a sample reminder that shows the note.
+
+        Args:
+            account: The account.
+            slug: Business slug.
+            note: The note as typed.
+
+        Returns:
+            The sample.
+        """
+        self._record("preview_reminder", account, slug, note)
+        return ReminderPreview(subject="Reminder: Intro", html=f"<p>{note or 'no note'}</p>")
+
+    def send_reminder_test(self, account: str, slug: str, to: str, note: str | None) -> str:
+        """Pretend to send a test reminder.
+
+        Args:
+            account: The account.
+            slug: Business slug.
+            to: The address.
+            note: The note as typed.
+
+        Returns:
+            ``sent``.
+        """
+        self._record("send_reminder_test", account, slug, to, note)
+        return "sent"
 
     def services(self, account: str, slug: str) -> list[OwnerServiceRecord]:
         """Return one service.
@@ -543,6 +574,8 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
     ("patch", "/owner/businesses/example/setup", {"hidden": True}),
     ("get", "/owner/businesses/example/reminders", None),
     ("patch", "/owner/businesses/example/reminders", {"day_enabled": False}),
+    ("post", "/owner/businesses/example/reminders/preview", {"note": "Hello"}),
+    ("post", "/owner/businesses/example/reminders/test", {"note": "Hello"}),
     ("patch", "/owner/businesses/example/settings", {"window_days": 14}),
     ("get", "/owner/businesses/example/open-times?service=intro&start=2026-10-20", None),
     ("post", "/owner/businesses/example/bookings", None),
@@ -898,6 +931,51 @@ def test_unusable_reminder_changes_are_rejected(body: dict[str, Any]) -> None:
     owners = FakeOwners()
     assert signed_in(owners).patch(REMINDER_PATH, headers=GOOD, json=body).status_code == 422
     assert owners.calls == []
+
+
+def test_the_reminder_preview_uses_the_note_as_typed() -> None:
+    """The note in the request, cleaned, reaches the service; the answer carries the subject and body."""
+    owners = FakeOwners()
+    response = signed_in(owners).post(f"{REMINDER_PATH}/preview", headers=GOOD, json={"note": "  Bring a towel.  "})
+    assert response.status_code == 200
+    assert response.json() == {"subject": "Reminder: Intro", "html": "<p>Bring a towel.</p>"}
+    assert owners.calls[0][1][2] == "Bring a towel."
+
+
+def test_an_empty_note_previews_without_one() -> None:
+    """An empty note is passed on as no note."""
+    owners = FakeOwners()
+    assert signed_in(owners).post(f"{REMINDER_PATH}/preview", headers=GOOD, json={}).status_code == 200
+    assert owners.calls[0][1][2] is None
+
+
+def test_the_test_reminder_goes_to_the_signed_in_address_only() -> None:
+    """The recipient is the address on the verified token; the body cannot name one."""
+    owners = FakeOwners()
+    response = signed_in(owners).post(f"{REMINDER_PATH}/test", headers=GOOD, json={"note": "Hi"})
+    assert response.status_code == 200
+    assert response.json() == {"status": "sent", "to": "owner@example.com"}
+    assert owners.calls[0][1][2] == "owner@example.com"
+    refused = signed_in(owners).post(f"{REMINDER_PATH}/test", headers=GOOD, json={"to": "other@example.com"})
+    assert refused.status_code == 422
+    assert len(owners.calls) == 1
+
+
+@pytest.mark.parametrize("path", ["preview", "test"])
+@pytest.mark.parametrize("note", ["x" * 201, "Book at https://example.com", "line one\nline two"])
+def test_an_unusable_sample_note_never_reaches_the_service(path: str, note: str) -> None:
+    """Notes the settings would refuse are refused here too."""
+    owners = FakeOwners()
+    assert signed_in(owners).post(f"{REMINDER_PATH}/{path}", headers=GOOD, json={"note": note}).status_code == 422
+    assert owners.calls == []
+
+
+def test_too_many_test_reminders_answer_429() -> None:
+    """The service's limit becomes a 429 with its words."""
+    owners = FakeOwners(TooManyRequestsError("Please try again in a little while."))
+    response = signed_in(owners).post(f"{REMINDER_PATH}/test", headers=GOOD, json={})
+    assert response.status_code == 429
+    assert response.json()["detail"] == "Please try again in a little while."
 
 
 SIGN_UP = {"name": "New Company", "business_type": "salon", "owner_name": "Sample Owner"}

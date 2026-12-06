@@ -74,3 +74,43 @@ export function saveProblem(status, data) {
   if (status === 422 && data && typeof data.detail === "string") return data.detail;
   return "Your reminders couldn't be saved right now. Please try again.";
 }
+
+/**
+ * Build the body for the sample reminder and the test email: the note as typed, whether or not it is saved.
+ * @param {string} note The note as typed.
+ * @returns {{note: string}} The POST body.
+ */
+export function sampleBody(note) {
+  return { note: note.trim() };
+}
+
+/**
+ * Read the answer to a preview request.
+ * @param {number} status The HTTP status.
+ * @param {object | null} data The answer.
+ * @returns {{subject: string, html: string} | null} What to show, or null when the answer is not usable.
+ */
+export function previewFrom(status, data) {
+  if (status !== 200 || !data || typeof data.subject !== "string" || typeof data.html !== "string") return null;
+  return { subject: data.subject, html: data.html };
+}
+
+/**
+ * Pick the words to show after a test email was asked for.
+ * @param {number} status The HTTP status.
+ * @param {object | null} data The answer.
+ * @returns {{text: string, good: boolean}} The message, and whether it is good news.
+ */
+export function testOutcome(status, data) {
+  if (status === 429) {
+    return { text: "You've sent several test emails. Please try again in a little while.", good: false };
+  }
+  if (status === 422 && data && typeof data.detail === "string") return { text: data.detail, good: false };
+  if (status === 200 && data && data.status === "sent" && typeof data.to === "string") {
+    return { text: `Test email sent to ${data.to}. It can take a minute to arrive.`, good: true };
+  }
+  if (status === 200 && data && data.status === "skipped") {
+    return { text: "Email isn't switched on here, so nothing was sent.", good: false };
+  }
+  return { text: "The test email couldn't be sent right now. Please try again.", good: false };
+}

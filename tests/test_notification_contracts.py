@@ -241,3 +241,103 @@ def test_a_refused_message_never_breaks_the_booking_change(
         notifier.booking_event("confirmed", "booking-id", None)
     assert mailer.sent == []
     assert [r.getMessage() for r in caplog.records] == ["email message refused (ValidationError)"]
+
+
+class OneRowDatabase:
+    """A database stand-in whose every query returns one fixed row, and which records the statements and inserts."""
+
+    def __init__(self, row: tuple[Any, ...] | None) -> None:
+        """Create it.
+
+        Args:
+            row: The row every ``SELECT`` returns, or ``None`` for no row.
+        """
+        self.row = row
+        self.inserts: list[tuple[Any, ...]] = []
+
+    def connection(self) -> "OneRowDatabase":
+        """Act as a connection and its context manager.
+
+        Returns:
+            Itself.
+        """
+        return self
+
+    def __enter__(self) -> "OneRowDatabase":
+        """Enter the context.
+
+        Returns:
+            Itself.
+        """
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        """Leave the context.
+
+        Args:
+            *args: The exception details, ignored.
+        """
+
+    def execute(self, sql: str, params: tuple[Any, ...] = ()) -> "OneRowDatabase":
+        """Record an insert, or answer a select.
+
+        Args:
+            sql: The statement.
+            params: Its values.
+
+        Returns:
+            Itself, for ``fetchone``.
+        """
+        if sql.startswith("INSERT"):
+            self.inserts.append(params)
+        return self
+
+    def fetchone(self) -> tuple[Any, ...] | None:
+        """Return the fixed row.
+
+        Returns:
+            The row.
+        """
+        return self.row
+
+
+SAMPLE_ROW = ("Test & Co", "test-co", "Europe/London", "owner@example.com", None, "GBP", "Haircut")
+
+
+def test_the_sample_reminder_shows_the_typed_note_and_nothing_real() -> None:
+    """The sample uses the business's own details and the note as given, a made-up customer and no manage link."""
+    notifier = Notifier(OneRowDatabase(SAMPLE_ROW), mailer=None, site_url=None)  # type: ignore[arg-type]
+    message = notifier.sample_reminder("business-id", "me@example.com", "Bring <ID>")
+    assert message is not None
+    assert message.to == "me@example.com"
+    assert message.subject == "Reminder: Haircut with Test & Co"
+    assert "Alex Sample" in message.text and "SAMPLE0000" in message.text
+    assert "Bring &lt;ID&gt;" in message.html and "Bring <ID>" in message.text
+
+
+def test_the_sample_reminder_falls_back_when_the_business_has_no_service() -> None:
+    """A business with no active service still gets a sample, and one with no note shows none."""
+    row = (*SAMPLE_ROW[:6], None)
+    message = Notifier(OneRowDatabase(row), mailer=None, site_url=None).sample_reminder(  # type: ignore[arg-type]
+        "business-id", "me@example.com", None
+    )
+    assert message is not None and "Your service" in message.text and "Note from" not in message.text
+
+
+def test_a_gone_business_has_no_sample() -> None:
+    """No business, no message; the test send reports it as dropped and sends nothing."""
+    mailer = FakeMailer()
+    notifier = Notifier(OneRowDatabase(None), mailer=mailer, site_url=None)  # type: ignore[arg-type]
+    assert notifier.sample_reminder("business-id", "me@example.com", None) is None
+    assert notifier.send_reminder_test("business-id", "me@example.com", None) == "dropped"
+    assert mailer.sent == []
+
+
+def test_a_test_reminder_is_sent_and_logged_without_a_booking() -> None:
+    """The message goes to the given address and one log row is written with no booking."""
+    database = OneRowDatabase(SAMPLE_ROW)
+    mailer = FakeMailer()
+    notifier = Notifier(database, mailer=mailer, site_url=None)  # type: ignore[arg-type]
+    assert notifier.send_reminder_test("business-id", "me@example.com", "Hi") == "sent"
+    assert [m.to for m in mailer.sent] == ["me@example.com"]
+    assert database.inserts == [("business-id", None, "reminder_test", "owner", "sent", "id-1", None)]
