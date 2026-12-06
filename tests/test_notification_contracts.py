@@ -16,7 +16,8 @@ from typing import Any, get_args
 import pytest
 from pydantic import ValidationError
 
-from booking.notify import Context, Notifier, customer_message, owner_message, subject_line
+from booking import notify
+from booking.notify import CapContext, Context, Notifier, cap_message, customer_message, owner_message, subject_line
 from contracts import CancelledBy, EventKind
 from mail import MAX_ATTACHMENT_BYTES, Attachment, Message
 
@@ -341,3 +342,69 @@ def test_a_test_reminder_is_sent_and_logged_without_a_booking() -> None:
     assert notifier.send_reminder_test("business-id", "me@example.com", "Hi") == "sent"
     assert [m.to for m in mailer.sent] == ["me@example.com"]
     assert database.inserts == [("business-id", None, "reminder_test", "owner", "sent", "id-1", None)]
+
+
+def test_the_cap_warnings_say_what_happens() -> None:
+    """The warning at 80 percent and the one at the limit each name the figures and keep confirmations going."""
+    near = cap_message(
+        CapContext(warning="near", business_name="Test & Co", recipient="owner@example.com", sent=80, limit=100)
+    )
+    reached = cap_message(
+        CapContext(warning="reached", business_name="Test & Co", recipient="owner@example.com", sent=100, limit=100)
+    )
+    assert "80 of 100" in near.text and "most of this month" in near.subject
+    assert "100 of 100" in reached.text and "reached" in reached.subject
+    for message in (near, reached):
+        assert message.to == "owner@example.com" and "Booking confirmations still go out" in message.text
+        assert "Test &amp; Co" in message.html
+
+
+def test_only_a_sent_customer_email_is_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner emails, failures and skips are not counted; a sent customer email is."""
+    counted: list[str] = []
+
+    def count(database: object, business_id: str) -> list[tuple[str, int, int]]:
+        """Remember which business was counted.
+
+        Args:
+            database: Unused.
+            business_id: The business.
+
+        Returns:
+            No warnings.
+        """
+        counted.append(business_id)
+        return []
+
+    monkeypatch.setattr(notify, "count_sent", count)
+    notifier = Notifier(OneRowDatabase(None), mailer=None, site_url=None)  # type: ignore[arg-type]
+    for role, status in (("owner", "sent"), ("customer", "failed"), ("customer", "skipped"), ("customer", "sent")):
+        notifier._record("business-id", None, "confirmed", role, status, "", "")
+    assert counted == ["business-id"]
+
+
+def test_a_new_warning_is_sent_once_to_the_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each warning count_sent returns becomes one owner email, logged with its own kind; counting never raises."""
+    monkeypatch.setattr(notify, "count_sent", lambda database, business_id: [("near", 80, 100), ("reached", 100, 100)])
+    database = OneRowDatabase(("Test & Co", "owner@example.com"))
+    mailer = FakeMailer()
+    notifier = Notifier(database, mailer=mailer, site_url=None)  # type: ignore[arg-type]
+    notifier._record("business-id", None, "confirmed", "customer", "sent", "id", "")
+    assert [m.to for m in mailer.sent] == ["owner@example.com"] * 2
+    logged_kinds = [params[2] for params in database.inserts]
+    assert logged_kinds == ["confirmed", "email_cap_warning", "email_cap_reached"]
+
+    def broken(database: object, business_id: str) -> list[tuple[str, int, int]]:
+        """Fail like an unreachable database.
+
+        Args:
+            database: Unused.
+            business_id: Unused.
+
+        Raises:
+            RuntimeError: Always.
+        """
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(notify, "count_sent", broken)
+    notifier._record("business-id", None, "confirmed", "customer", "sent", "id", "")

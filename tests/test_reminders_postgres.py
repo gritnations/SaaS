@@ -29,6 +29,7 @@ from test_app_api_role_postgres import LimitedDatabase
 from test_manage_postgres import URL_ENV, RecordingMailer, World, book, world  # noqa: F401
 
 from booking import notify
+from booking.caps import CapService
 from booking.notify import Notifier
 from booking.owner import (
     REMINDER_TESTS_PER_HOUR,
@@ -39,6 +40,7 @@ from booking.owner import (
 )
 from booking.reminders import _CLAIM, BATCH_SIZE, MAX_ATTEMPTS, REMINDER_LEAD, ReminderService
 from booking.service import NotFoundError
+from mail import Message
 from postgres import Database, DatabaseSettings
 
 pytestmark = pytest.mark.skipif(not os.environ.get(URL_ENV), reason=f"{URL_ENV} is not set")
@@ -627,3 +629,134 @@ def test_an_owner_previews_and_tests_the_reminder_with_the_api_role(shop: Shop) 
         limited.close()
         with shop.database.connection() as connection:
             connection.execute("DELETE FROM business_members WHERE business_id = %s", (shop.business_id,))
+
+
+def set_usage(shop: Shop, sent: int) -> None:
+    """Set how many customer emails the test business has sent this month, with no warning yet.
+
+    Args:
+        shop: The test business.
+        sent: The count.
+    """
+    with shop.database.connection() as connection:
+        connection.execute(
+            "INSERT INTO email_usage (business_id, month, sent) "
+            "VALUES (%s, date_trunc('month', now() AT TIME ZONE 'UTC')::date, %s) "
+            "ON CONFLICT (business_id, month) DO UPDATE SET sent = %s, warned_near = false, warned_reached = false",
+            (shop.business_id, sent, sent),
+        )
+
+
+def usage(shop: Shop) -> tuple[int, bool, bool]:
+    """Read the test business's usage for this month.
+
+    Args:
+        shop: The test business.
+
+    Returns:
+        ``(sent, warned_near, warned_reached)``.
+    """
+    with shop.database.connection() as connection:
+        row = connection.execute(
+            "SELECT sent, warned_near, warned_reached FROM email_usage WHERE business_id = %s "
+            "AND month = date_trunc('month', now() AT TIME ZONE 'UTC')::date",
+            (shop.business_id,),
+        ).fetchone()
+    assert row is not None
+    return int(row[0]), bool(row[1]), bool(row[2])
+
+
+def owner_mail(shop: Shop) -> list[Message]:
+    """List the emails sent to the test business's owner.
+
+    Args:
+        shop: The test business.
+
+    Returns:
+        The messages, in order.
+    """
+    return [m for m in shop.mailer.sent if m.to == "owner@example.com"]
+
+
+def customer_email(notifier: Notifier, shop: Shop) -> None:
+    """Send one customer email through the notifier's own delivery, as a booking email would be.
+
+    Args:
+        notifier: The notifier.
+        shop: The test business.
+    """
+    message = notifier.sample_reminder(shop.business_id, "someone@example.com", None)
+    assert message is not None
+    assert notifier._deliver(shop.business_id, None, "confirmed", "customer", message) == "sent"
+
+
+def test_customer_emails_are_counted_and_each_warning_goes_once_as_the_api_role(shop: Shop) -> None:
+    """Sent customer emails count; 80 percent and the limit each email the owner once; owner emails do not count."""
+    limited = LimitedDatabase(DatabaseSettings.from_env({"DATABASE_URL": os.environ[URL_ENV]}))
+    try:
+        notifier = Notifier(limited, shop.mailer, "https://book.example.com")
+        set_usage(shop, 78)
+        customer_email(notifier, shop)
+        assert (usage(shop), len(owner_mail(shop))) == ((79, False, False), 0)
+        customer_email(notifier, shop)
+        assert (usage(shop), len(owner_mail(shop))) == ((80, True, False), 1)
+        assert "most of this month" in owner_mail(shop)[0].subject
+        customer_email(notifier, shop)
+        assert (usage(shop), len(owner_mail(shop))) == ((81, True, False), 1)
+        set_usage(shop, 99)
+        with shop.database.connection() as connection:
+            connection.execute("UPDATE email_usage SET warned_near = true WHERE business_id = %s", (shop.business_id,))
+        customer_email(notifier, shop)
+        assert (usage(shop), len(owner_mail(shop))) == ((100, True, True), 2)
+        assert "reached" in owner_mail(shop)[1].subject
+        customer_email(notifier, shop)
+        assert (usage(shop), len(owner_mail(shop))) == ((101, True, True), 2)
+        assert [k for k, role, _ in logged(shop) if role == "owner"] == ["email_cap_warning", "email_cap_reached"]
+        notifier.owner_notice(shop.business_id, "email_cap_warning", owner_mail(shop)[0])
+        assert usage(shop)[0] == 101
+    finally:
+        limited.close()
+
+
+def test_reminders_stop_at_the_cap_but_other_emails_still_go(shop: Shop) -> None:
+    """At the limit a due reminder is not claimed or sent; a confirmation still goes; room again, it is sent."""
+    set_usage(shop, 100)
+    booking = add(shop, 23 * HOUR)
+    result = shop.reminders.run()
+    assert (result.claimed, reminded(shop)) == (0, [])
+    assert state(shop, booking)[1] == 0
+    customer_email(Notifier(shop.database, shop.mailer, "https://book.example.com"), shop)
+    assert usage(shop)[0] == 101
+    set_usage(shop, 50)
+    shop.reminders.run()
+    assert len(reminded(shop)) == 1 and usage(shop)[0] == 51
+
+
+def test_a_trial_uses_the_cap_of_the_plan_being_tried(shop: Shop) -> None:
+    """A free business on a Pro trial has Pro's cap, not Free's, until the trial ends."""
+    set_business(shop, trial_plan="pro", trial_ends_at=datetime.now(UTC) + 7 * DAY)
+    set_usage(shop, 100)
+    add(shop, 23 * HOUR)
+    shop.reminders.run()
+    assert len(reminded(shop)) == 1
+    set_business(shop, trial_ends_at=datetime.now(UTC) - HOUR)
+    add(shop, 22 * HOUR)
+    shop.reminders.run()
+    assert len(reminded(shop)) == 1
+
+
+def test_the_platform_owner_reads_and_changes_a_cap_as_the_api_role() -> None:
+    """The three plans have caps; a change is read back; the original is restored afterwards."""
+    limited = LimitedDatabase(DatabaseSettings.from_env({"DATABASE_URL": os.environ[URL_ENV]}))
+    try:
+        caps = CapService(limited)
+        before = {cap.plan: cap.monthly_limit for cap in caps.limits()}
+        assert set(before) == {"free", "starter", "pro"}
+        try:
+            assert caps.set_limit("free", before["free"] + 1).monthly_limit == before["free"] + 1
+            assert {cap.plan: cap.monthly_limit for cap in caps.limits()}["free"] == before["free"] + 1
+        finally:
+            caps.set_limit("free", before["free"])
+        assert {cap.plan: cap.monthly_limit for cap in caps.limits()} == before
+    finally:
+        limited.close()

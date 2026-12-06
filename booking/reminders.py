@@ -10,7 +10,8 @@ endpoint every few minutes. Each run:
    provider accepted it;
 3. clears the claim of each one whose send failed, so a later run tries again, up to :data:`MAX_ATTEMPTS`.
 
-A booking is due for a reminder when it is confirmed, starts within the reminder's lead time from now, was made or
+A booking is due for a reminder when its business has not used up the month's customer emails (``booking.caps``),
+it is confirmed, starts within the reminder's lead time from now, was made or
 last moved at least that long before its start, has not had that reminder for its current start, and has had fewer
 than :data:`MAX_ATTEMPTS` attempts. The earlier reminder is also sent only while it is still clearly earlier than
 the 24-hour one: while the start is further off than halfway between the two (48 hours away for a 72-hour
@@ -32,6 +33,7 @@ from datetime import datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict
 
+from booking.caps import UNDER_CAP_SQL
 from booking.notify import Notifier, ReminderKind
 from booking.service import PAID_PLANS
 from postgres import Database
@@ -52,7 +54,7 @@ _CLAIM = (
     "reminder_sent_at = NULL "
     "WHERE id IN ("
     "SELECT b.id FROM bookings b JOIN businesses z ON z.id = b.business_id "
-    "WHERE z.reminder_day_enabled AND b.status = 'confirmed' AND b.starts_at > now() "
+    f"WHERE z.reminder_day_enabled AND {UNDER_CAP_SQL} AND b.status = 'confirmed' AND b.starts_at > now() "
     "AND b.starts_at <= now() + %(lead)s AND b.starts_at - %(lead)s >= COALESCE(b.moved_at, b.created_at) "
     "AND b.reminder_starts_at IS DISTINCT FROM b.starts_at AND b.reminder_attempts < %(attempts)s "
     "ORDER BY b.starts_at LIMIT %(limit)s FOR UPDATE OF b SKIP LOCKED"
@@ -64,7 +66,7 @@ _CLAIM_EARLY = (
     "reminder_early_sent_at = NULL "
     "WHERE id IN ("
     "SELECT b.id FROM bookings b JOIN businesses z ON z.id = b.business_id "
-    "WHERE z.reminder_early_enabled AND (z.plan = ANY(%(plans)s::text[]) OR z.trial_ends_at > now()) "
+    f"WHERE z.reminder_early_enabled AND {UNDER_CAP_SQL} AND (z.plan = ANY(%(plans)s::text[]) OR z.trial_ends_at > now()) "
     "AND b.status = 'confirmed' "
     "AND b.starts_at > now() + make_interval(hours => (z.reminder_early_hours + %(later)s) / 2) "
     "AND b.starts_at <= now() + make_interval(hours => z.reminder_early_hours::int) "
