@@ -88,17 +88,17 @@
             >When to send the earlier reminder
             <select id="r-hours"></select>
           </label>
+        </section>
+
+        <section class="panel" aria-labelledby="preview-h">
+          <h2 id="preview-h">What customers get</h2>
           <label class="field" for="r-note"
             >A note added to every reminder (optional)
             <input id="r-note" type="text" maxlength="200" autocomplete="off" aria-describedby="r-note-count" />
             <span class="small muted" id="r-note-count" aria-live="polite">0 / 200</span>
           </label>
-        </section>
-
-        <section class="panel" aria-labelledby="preview-h">
-          <h2 id="preview-h">What customers get</h2>
           <p class="small muted">
-            A sample reminder for a made-up booking, with the note as typed above. Nothing is sent to a customer.
+            A sample reminder for a made-up booking, with your note as typed. Nothing is sent to a customer.
           </p>
           <p class="small"><strong>Subject:</strong> <span id="r-subject"></span></p>
           <iframe
