@@ -5,6 +5,7 @@
 import { addDays, clock, clockAt, dateParts, el, fill, money, today } from "./gn.js";
 import { addBookingForm, mayAddBookings, moveStep } from "./add-booking.js";
 import { bookingChip, notice, owner, publicBusiness, startOwnerPage } from "./owner.js";
+import { reminderRows } from "./reminder-model.js";
 
 const RANGE_DAYS = 14;
 const REFERENCE = /^[A-Za-z0-9]{10}$/;
@@ -58,6 +59,7 @@ function details(b) {
     ...(b.hold_expires_at ? [["Held until", `${when(b.hold_expires_at)}, unless paid first`]] : []),
     ...(b.payment_link_by ? [["Payment link sent by", b.payment_link_by]] : []),
     ...(b.status === "cancelled" && b.cancelled_by_name ? [["Cancelled by", b.cancelled_by_name]] : []),
+    ...reminderRows(b, when),
     ["Reference", b.reference],
   ];
   const box = el(
