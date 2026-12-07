@@ -39,6 +39,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field, StringConstraints
 
 from booking.availability import clock_text, time_range_text
+from booking.caps import Crossing, count_sent
 from booking.links import CustomerLinks, as_links
 from contracts import (
     SITE_URL_PATTERN,
@@ -244,6 +245,61 @@ def payments_change_message(context: PaymentsChangeContext) -> Message:
         subject=subject_line(subject),
         html=_page(subject, intro, rows, link, footer, f"Sent by {PLATFORM_NAME}."),
         text=_text(subject, intro, rows, link, footer, f"Sent by {PLATFORM_NAME}."),
+        reply_to=None,
+    )
+
+
+class CapContext(BaseModel):
+    """Everything the owner's warning about the monthly email cap needs.
+
+    Attributes:
+        warning: ``near`` at 80 percent of the limit, ``reached`` at the limit.
+        business_name: The business's display name.
+        recipient: The owner's address.
+        sent: Customer emails sent this month.
+        limit: The month's limit.
+    """
+
+    model_config = STRICT
+
+    warning: Crossing
+    business_name: BusinessName
+    recipient: StoredEmail
+    sent: Annotated[int, Field(ge=0)]
+    limit: Annotated[int, Field(ge=0)]
+
+
+def cap_message(context: CapContext) -> Message:
+    """Build the owner's email about the month's customer emails running out.
+
+    Args:
+        context: The warning.
+
+    Returns:
+        The message.
+    """
+    name = context.business_name
+    used = f"{context.sent} of {context.limit}"
+    if context.warning == "near":
+        subject = f"{name} has used most of this month's emails"
+        intro = "Your business has used most of the customer emails included in your plan this month."
+        rows = [
+            ("Used this month", used),
+            ("If you reach the limit", "Reminders pause until next month. Booking confirmations still go out"),
+        ]
+    else:
+        subject = f"{name} has reached this month's email limit"
+        intro = "Your business has used all the customer emails included in your plan this month."
+        rows = [
+            ("Used this month", used),
+            ("What happens now", "Reminders are paused until next month. Booking confirmations still go out"),
+        ]
+    footer = "A higher plan includes more emails."
+    return Message(
+        to=context.recipient,
+        subject=subject_line(subject),
+        html=_page(subject, intro, rows, None, footer, f"Sent by {PLATFORM_NAME}."),
+        text=_text(subject, intro, rows, None, footer, f"Sent by {PLATFORM_NAME}."),
         reply_to=None,
     )
 
@@ -1118,6 +1174,40 @@ class Notifier:
                 )
         except Exception as exc:  # noqa: BLE001 (recording must never break the caller)
             LOGGER.warning("email log write failed (%s)", type(exc).__name__)
+        if role == "customer" and status == "sent":
+            self._count_and_warn(business_id)
+
+    def _count_and_warn(self, business_id: str) -> None:
+        """Count one sent customer email against the month's cap, and warn the owner if a line was crossed.
+
+        Never raises: counting and warning must not undo or hide an email that has been sent.
+
+        Args:
+            business_id: The business.
+        """
+        try:
+            due = count_sent(self._database, business_id)
+            if not due:
+                return
+            with self._database.connection() as connection:
+                row: Any = connection.execute(
+                    "SELECT name, COALESCE(account_email, contact_email) FROM businesses WHERE id = %s",
+                    (business_id,),
+                ).fetchone()
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("email count failed (%s)", type(exc).__name__)
+            return
+        if row is None or not row[1]:
+            return
+        for warning, sent, limit in due:
+            try:
+                message = cap_message(
+                    CapContext(warning=warning, business_name=row[0], recipient=row[1], sent=sent, limit=limit)
+                )
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("email cap warning not built (%s)", type(exc).__name__)
+                continue
+            self.owner_notice(business_id, "email_cap_warning" if warning == "near" else "email_cap_reached", message)
 
     def booking_event(self, kind: EventKind, booking_id: str, manage_token: str | None) -> None:
         """Send the emails for one booking event and record the attempts. Never raises.

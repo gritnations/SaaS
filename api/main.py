@@ -10,6 +10,8 @@ Routes:
     * ``/businesses/{business}/...``: public booking routes, defined in ``api.booking``.
     * ``/owner/...``: signed-in owner routes, defined in ``api.owner``.
     * ``/businesses/{business}/bookings/{reference}/...``: manage-link routes, defined in ``api.manage``.
+    * ``GET /internal/email-caps`` and ``PUT /internal/email-caps/{plan}``: read and set each plan's monthly customer
+      email cap. They need ``Authorization: Bearer <PLATFORM_ADMIN_TOKEN>`` and answer 404 when it is not set.
     * ``POST /internal/reminders/run``: sends the reminder and trial emails that are due, and releases unpaid payment
       links, telling the customer and the business. Called by a clock outside the API with
       ``Authorization: Bearer <REMINDERS_TOKEN>``. It answers 404 and does nothing when that token is not set. Like
@@ -30,6 +32,7 @@ Environment variables read:
       services can be booked only when both and ``PUBLIC_SITE_URL`` are set.
     * ``STRIPE_BILLING_WEBHOOK_SECRET``: read by ``payments.stripe``. A secret. Paid plans can be chosen only
       when it is set as well.
+    * ``PLATFORM_ADMIN_TOKEN``: the bearer token for the email cap routes. A secret, at least 32 characters.
     * ``REMINDERS_TOKEN``: the bearer token the clock sends to run reminders. A secret, at least 32 characters.
     * ``ALERT_EMAIL``: optional. Where error alerts are emailed, through the same mailer; read by
       ``api.alerts``. Without it no alerts are sent.
@@ -49,7 +52,7 @@ from typing import Annotated, Protocol
 from fastapi import FastAPI, Header, HTTPException, Path, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from api import look as look_routes
 from api import manage as manage_routes
@@ -60,6 +63,7 @@ from api.auth import TokenVerifier, verifier_from_environment
 from api.booking import build_router
 from api.metrics import Metrics
 from booking.billing import BillingBackend, BillingService
+from booking.caps import CapLimit, CapService
 from booking.links import PAGES_URL_ENV, CustomerLinks
 from booking.look import LookService
 from booking.manage import ManageService
@@ -70,6 +74,7 @@ from booking.reminders import ReminderService, RunResult
 from booking.service import BookingBackend, BookingService
 from booking.team import TeamService
 from booking.trials import TrialNoticeService, TrialRunResult
+from contracts import Plan
 from mail import mailer_from_environment, sender_domain
 from payments.base import (
     ORDER_REFERENCE_PATTERN,
@@ -94,6 +99,7 @@ API_VERSION = "0.1.0"
 APP_ENV_VAR = "APP_ENV"
 METRICS_TOKEN_ENV = "METRICS_TOKEN"
 REMINDERS_TOKEN_ENV = "REMINDERS_TOKEN"
+ADMIN_TOKEN_ENV = "PLATFORM_ADMIN_TOKEN"
 ENVIRONMENTS = ("production", "development", "test")
 MIN_METRICS_TOKEN_LENGTH = 32
 METRICS_MEDIA_TYPE = "text/plain; version=0.0.4; charset=utf-8"
@@ -154,6 +160,18 @@ class ReminderRunOut(RunResult):
     """
 
     trials: TrialRunResult | None = None
+
+
+class CapBody(BaseModel):
+    """A new monthly cap for one plan.
+
+    Attributes:
+        monthly_limit: Customer emails a business on the plan may send in a calendar month, 0 to 1,000,000.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    monthly_limit: Annotated[int, Field(strict=True, ge=0, le=1_000_000)]
 
 
 class StatusOut(BaseModel):
@@ -317,6 +335,7 @@ def create_api(
     looks: look_routes.LookBackend | None = None,
     teams: team_routes.TeamBackend | None = None,
     trials: TrialBackend | None = None,
+    caps: CapService | None = None,
 ) -> FastAPI:
     """Build the API application.
 
@@ -338,6 +357,8 @@ def create_api(
         looks: The booking page look service. ``None`` means build it on a real database; without one the look
             routes answer 503.
         teams: The team service. ``None`` means build it on a real database; without one the team routes answer 503.
+        caps: The email cap service. ``None`` means build it on a real database. The routes exist only when
+            ``PLATFORM_ADMIN_TOKEN`` is set.
 
     Returns:
         The FastAPI application. The database boundary, or ``None``, is stored on
@@ -361,6 +382,7 @@ def create_api(
     install_alerts(env, f"{environment} {site_host}" if site_host else environment, mailer_from_environment)
     metrics_token = resolve_metrics_token(env)
     reminders_token = resolve_metrics_token(env, REMINDERS_TOKEN_ENV)
+    admin_token = resolve_metrics_token(env, ADMIN_TOKEN_ENV)
     if env.get(PAGES_URL_ENV, "").strip() and site_url_from_environment(env) is None:
         raise ApiConfigError(f"{PAGES_URL_ENV} needs {SITE_URL_ENV} to be set as well.")
     stripe_provider = stripe_from_environment(env)
@@ -401,6 +423,8 @@ def create_api(
             looks = LookService(probe)
         if teams is None:
             teams = TeamService(probe, notifier, site_url)
+        if caps is None:
+            caps = CapService(probe)
     if verifier is None:
         verifier = verifier_from_environment(env)
     api.include_router(build_router(lambda: bookings))
@@ -558,6 +582,67 @@ def create_api(
             except Exception as exc:  # noqa: BLE001 (the reminders have run; the next run tries the trial emails again)
                 LOGGER.warning("trial email run failed (%s)", type(exc).__name__)
         return ReminderRunOut(**reminded.model_dump(), trials=told)
+
+    def check_admin(authorization: str | None) -> CapService:
+        """Let a request through only if it carries the platform-admin token, and return the cap service.
+
+        Args:
+            authorization: The ``Authorization`` request header, if any.
+
+        Returns:
+            The cap service.
+
+        Raises:
+            HTTPException: 404 when ``PLATFORM_ADMIN_TOKEN`` is not set. 401 when the token is missing or wrong.
+                503 when there is no database.
+        """
+        if admin_token is None:
+            raise HTTPException(status_code=404, detail="Not Found")
+        if not bearer_matches(authorization, admin_token):
+            raise HTTPException(status_code=401, detail="Unauthorized", headers={"WWW-Authenticate": "Bearer"})
+        if caps is None:
+            raise HTTPException(status_code=503, detail="Try again later.")
+        return caps
+
+    @api.get("/internal/email-caps", response_model=list[CapLimit])
+    def get_email_caps(authorization: Annotated[str | None, Header()] = None) -> list[CapLimit]:
+        """List the monthly customer email cap of each plan.
+
+        Args:
+            authorization: The ``Authorization`` request header, if any.
+
+        Returns:
+            The caps.
+
+        Raises:
+            HTTPException: See :func:`check_admin`; 503 when the database cannot be reached.
+        """
+        service = check_admin(authorization)
+        try:
+            return service.limits()
+        except DatabaseUnavailableError:
+            raise HTTPException(status_code=503, detail="Try again later.") from None
+
+    @api.put("/internal/email-caps/{plan}", response_model=CapLimit)
+    def put_email_cap(plan: Plan, body: CapBody, authorization: Annotated[str | None, Header()] = None) -> CapLimit:
+        """Set the monthly customer email cap of one plan. It applies from the next email sent.
+
+        Args:
+            plan: ``free``, ``starter`` or ``pro``.
+            body: The new cap.
+            authorization: The ``Authorization`` request header, if any.
+
+        Returns:
+            The cap as stored.
+
+        Raises:
+            HTTPException: See :func:`check_admin`; 503 when the database cannot be reached.
+        """
+        service = check_admin(authorization)
+        try:
+            return service.set_limit(plan, body.monthly_limit)
+        except DatabaseUnavailableError:
+            raise HTTPException(status_code=503, detail="Try again later.") from None
 
     @api.post("/payments/{provider}/checkout", response_model=CheckoutOut)
     def checkout(provider: ProviderName, body: CheckoutBody) -> CheckoutOut:
