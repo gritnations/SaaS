@@ -6,6 +6,7 @@ import { addDays, clock, dateParts, el, fill, money, today } from "./gn.js";
 import { bookingChip, bookingLink, notice, owner, publicBusiness, startOwnerPage } from "./owner.js";
 import { hoursDone, servicesDone } from "./setup-model.js";
 import { saveSetup } from "./setup-save.js";
+import { comparison, weekFigures } from "./week-model.js";
 
 const input = (id) => document.getElementById(id);
 let tab = "upcoming";
@@ -201,19 +202,20 @@ function showBookings() {
   fill(input("bk-list"), ...parts);
 }
 
-/**
- * Fill this week's figures.
- * @param {string} monday The first day of this week.
- */
-function showWeek(monday) {
-  const sunday = addDays(monday, 6);
-  const week = data.bookings.filter((b) => b.date >= monday && b.date <= sunday);
-  const live = week.filter((b) => b.status === "confirmed");
-  const sum = (list) => list.reduce((acc, b) => acc + b.price_minor, 0);
-  input("st-count").textContent = String(live.length);
-  input("st-paid").textContent = total(sum(live.filter((b) => b.payment_status === "paid")));
-  input("st-venue").textContent = total(sum(live.filter((b) => b.payment_status === "at_venue")));
-  input("st-cancelled").textContent = String(week.filter((b) => b.status === "cancelled").length);
+/** Load and fill this week's figures. The server counts them; the owner only. */
+async function loadWeek() {
+  const answer = await owner(`/businesses/${data.slug}/week-figures`);
+  const week = answer.status === 200 ? weekFigures(answer.data) : null;
+  if (!week) {
+    input("wk-msg").textContent = "This week's figures couldn't load. Refresh the page to try again.";
+    input("wk-msg").hidden = false;
+    return;
+  }
+  input("st-count").textContent = String(week.bookings);
+  input("st-compare").textContent = comparison(week.bookings, week.bookingsLastWeek);
+  input("st-paid").textContent = total(week.paidOnline);
+  input("st-venue").textContent = `${total(week.dueAtVenue)} due at the venue`;
+  input("st-cancelled").textContent = String(week.cancelled);
 }
 
 /** Record that the owner has shared the link, once. */
@@ -298,16 +300,16 @@ async function start() {
   const weekday = (new Date(`${now}T12:00:00Z`).getUTCDay() + 6) % 7;
   const monday = addDays(now, -weekday);
   const setupLoaded = data.staff ? Promise.resolve() : loadSetup();
+  const weekLoaded = data.staff ? Promise.resolve() : loadWeek();
   const bookings = await owner(`/businesses/${data.slug}/bookings?start=${monday}&days=14`);
   if (bookings.status === 200 && bookings.data && Array.isArray(bookings.data.bookings)) {
     data.zone = bookings.data.time_zone || data.zone;
     data.bookings = bookings.data.bookings;
     showBookings();
-    if (!data.staff) showWeek(monday);
   } else {
     showLoadFailure("Bookings couldn't load. Check your connection and try again.");
   }
-  await setupLoaded;
+  await Promise.all([setupLoaded, weekLoaded]);
 }
 
 input("tab-upcoming").addEventListener("click", () => {
