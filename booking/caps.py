@@ -24,11 +24,14 @@ LIMIT_SQL = (
 """SQL for a business's limit, for a row of ``businesses`` named ``z``. ``NULL`` when its plan has no cap row."""
 
 UNDER_CAP_SQL = (
-    "NOT EXISTS (SELECT 1 FROM email_usage u WHERE u.business_id = z.id "
-    "AND u.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
-    f"AND u.sent >= {LIMIT_SQL})"
+    "NOT COALESCE(COALESCE((SELECT u.sent FROM email_usage u WHERE u.business_id = z.id "
+    "AND u.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date), 0) "
+    f">= {LIMIT_SQL}, false)"
 )
-"""SQL that is true while a business (``z``) has not used up this month's emails. Used to hold reminders back."""
+"""SQL that is true while a business (``z``) has not used up this month's emails. Used to hold reminders back.
+
+A business with no usage row has sent nothing, so a cap of 0 holds it too. A plan with no cap row holds nothing.
+"""
 
 _COUNT = (
     "INSERT INTO email_usage (business_id, month, sent) "

@@ -732,6 +732,21 @@ def test_reminders_stop_at_the_cap_but_other_emails_still_go(shop: Shop) -> None
     assert len(reminded(shop)) == 1 and usage(shop)[0] == 51
 
 
+def test_a_cap_of_zero_holds_reminders_before_anything_has_been_sent(shop: Shop) -> None:
+    """With no usage row yet, a cap of 0 still stops the reminder; raising the cap lets it go."""
+    caps = CapService(shop.database)
+    before = {cap.plan: cap.monthly_limit for cap in caps.limits()}["free"]
+    booking = add(shop, 23 * HOUR)
+    try:
+        caps.set_limit("free", 0)
+        result = shop.reminders.run()
+        assert (result.claimed, reminded(shop), state(shop, booking)[1]) == (0, [], 0)
+    finally:
+        caps.set_limit("free", before)
+    shop.reminders.run()
+    assert len(reminded(shop)) == 1
+
+
 def test_a_trial_uses_the_cap_of_the_plan_being_tried(shop: Shop) -> None:
     """A free business on a Pro trial has Pro's cap, not Free's, until the trial ends."""
     set_business(shop, trial_plan="pro", trial_ends_at=datetime.now(UTC) + 7 * DAY)
@@ -740,7 +755,7 @@ def test_a_trial_uses_the_cap_of_the_plan_being_tried(shop: Shop) -> None:
     shop.reminders.run()
     assert len(reminded(shop)) == 1
     set_business(shop, trial_ends_at=datetime.now(UTC) - HOUR)
-    add(shop, 22 * HOUR)
+    add(shop, 21 * HOUR)
     shop.reminders.run()
     assert len(reminded(shop)) == 1
 
