@@ -57,6 +57,8 @@ from contracts import (
     StoredEmail,
     StoredLink,
     StoredPhone,
+    StoredReminderHeading,
+    StoredReminderIntro,
     StoredReminderNote,
     TimeZoneName,
     TrialPlan,
@@ -334,6 +336,8 @@ class Context(BaseModel):
         price_minor: The booking's price in minor units.
         currency: The business's ISO 4217 currency.
         reminder_note: The business's note for its reminders, or ``None``.
+        reminder_heading: The business's own reminder heading, or ``None`` for the standard one.
+        reminder_intro: The business's own reminder opening message, or ``None`` for the standard one.
         added_by_name: The name of the owner or staff member who added the booking, or ``None`` when the customer
             booked it.
         added_by_owner: The booking was added by the business's owner, who needs no email about it.
@@ -364,6 +368,8 @@ class Context(BaseModel):
     price_minor: Annotated[int, Field(ge=0)] = 0
     currency: Currency = "GBP"
     reminder_note: StoredReminderNote | None = None
+    reminder_heading: StoredReminderHeading | None = None
+    reminder_intro: StoredReminderIntro | None = None
     cancelled_by_name: Annotated[str, StringConstraints(max_length=100)] | None = None
     added_by_name: Annotated[str, StringConstraints(max_length=100)] | None = None
     added_by_owner: bool = False
@@ -805,10 +811,9 @@ def reminder_message(context: Context) -> Message:
         rows.append(("Meeting link", context.meeting_link))
     if context.reminder_note:
         rows.append((f"Note from {context.business_name}", context.reminder_note))
-    title = "See you soon"
-    intro = (
-        f"Hello {context.customer_name}, this is a reminder of your booking with {sentence_end(context.business_name)}"
-    )
+    title = context.reminder_heading or "See you soon"
+    opening = context.reminder_intro or f"this is a reminder of your booking with {context.business_name}"
+    intro = f"Hello {context.customer_name}, {sentence_end(opening)}"
     footer = (
         "To move or cancel, use the link in your confirmation email. "
         f"Questions? Reply to this email to reach {sentence_end(context.business_name)}"
@@ -1075,7 +1080,8 @@ _CONTEXT_QUERY = (
     "b.starts_at, b.ends_at, b.customer_name, b.customer_email, b.customer_phone, b.customer_note, b.cancelled_by, "
     "b.move_count, b.payment_status, b.price_minor, z.currency, z.reminder_note, b.cancelled_by_name, "
     "b.created_by_name, EXISTS (SELECT 1 FROM business_members m WHERE m.business_id = b.business_id "
-    "AND m.user_id = b.created_by AND m.role = 'owner'), b.hold_expires_at, b.payment_link_by_name "
+    "AND m.user_id = b.created_by AND m.role = 'owner'), b.hold_expires_at, b.payment_link_by_name, "
+    "z.reminder_heading, z.reminder_intro "
     "FROM bookings b JOIN businesses z ON z.id = b.business_id JOIN services s ON s.id = b.service_id "
     "WHERE b.id = %s"
 )
@@ -1148,6 +1154,8 @@ class Notifier:
             added_by_owner=bool(row[22]),
             hold_expires_at=row[23],
             payment_link_by=row[24],
+            reminder_heading=row[25],
+            reminder_intro=row[26],
         )
         return str(row[0]), context
 
@@ -1385,8 +1393,10 @@ class Notifier:
         self._record(business_id, booking_id, kind, "customer", "sent", provider_id, "")
         return "sent"
 
-    def sample_reminder(self, business_id: str, to: str, note: str | None) -> Message | None:
-        """Build the reminder a customer would get, for a made-up booking, using the given note.
+    def sample_reminder(
+        self, business_id: str, to: str, note: str | None, heading: str | None = None, intro: str | None = None
+    ) -> Message | None:
+        """Build the reminder a customer would get, for a made-up booking, using the given wording.
 
         The booking is invented (a sample customer, the business's first active service, tomorrow at this time) and
         is never stored. Everything else is read from the business as it is now.
@@ -1395,6 +1405,8 @@ class Notifier:
             business_id: The business.
             to: Where the message is addressed.
             note: The note to show, typed but not necessarily saved, or ``None`` for no note.
+            heading: The heading to show, or ``None`` for the standard one.
+            intro: The opening message to show, or ``None`` for the standard one.
 
         Returns:
             The message, or ``None`` when the business is gone.
@@ -1429,23 +1441,29 @@ class Notifier:
             manage_url=None,
             currency=str(row[5]).strip(),
             reminder_note=note or None,
+            reminder_heading=heading or None,
+            reminder_intro=intro or None,
         )
         return reminder_message(context)
 
-    def send_reminder_test(self, business_id: str, to: str, note: str | None) -> ReminderOutcome:
+    def send_reminder_test(
+        self, business_id: str, to: str, note: str | None, heading: str | None = None, intro: str | None = None
+    ) -> ReminderOutcome:
         """Send the sample reminder to one address and record it. Never raises.
 
         Args:
             business_id: The business.
             to: The owner's own sign-in address; the caller decides it, never the request body.
             note: The note to show, or ``None``.
+            heading: The heading to show, or ``None`` for the standard one.
+            intro: The opening message to show, or ``None`` for the standard one.
 
         Returns:
             ``sent``, ``skipped`` when email is not configured, ``failed``, or ``dropped`` when the business is
             gone or the message could not be built.
         """
         try:
-            message = self.sample_reminder(business_id, to, note)
+            message = self.sample_reminder(business_id, to, note, heading, intro)
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("test reminder not built (%s)", type(exc).__name__)
             return "dropped"

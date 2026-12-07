@@ -90,6 +90,8 @@ from contracts import (
     clean_email,
     clean_name,
     clean_note,
+    clean_reminder_heading,
+    clean_reminder_intro,
     clean_reminder_note,
 )
 from payments.base import ProviderUnavailableError
@@ -187,20 +189,32 @@ class OwnerBackend(Protocol):
         """
         ...
 
-    def preview_reminder(self, account: str, slug: str, note: str | None) -> ReminderPreview:
+    def preview_reminder(
+        self, account: str, slug: str, note: str | None, heading: str | None = None, intro: str | None = None
+    ) -> ReminderPreview:
         """See :meth:`booking.owner.OwnerService.preview_reminder`.
 
         Args:
             account: The verified account identifier.
             slug: Business slug.
             note: The note as typed, or ``None``.
+            heading: The heading as typed, or ``None``.
+            intro: The opening message as typed, or ``None``.
 
         Returns:
             The sample reminder.
         """
         ...
 
-    def send_reminder_test(self, account: str, slug: str, to: str, note: str | None) -> str:
+    def send_reminder_test(
+        self,
+        account: str,
+        slug: str,
+        to: str,
+        note: str | None,
+        heading: str | None = None,
+        intro: str | None = None,
+    ) -> str:
         """See :meth:`booking.owner.OwnerService.send_reminder_test`.
 
         Args:
@@ -208,6 +222,8 @@ class OwnerBackend(Protocol):
             slug: Business slug.
             to: The owner's sign-in address.
             note: The note as typed, or ``None``.
+            heading: The heading as typed, or ``None``.
+            intro: The opening message as typed, or ``None``.
 
         Returns:
             ``sent``, ``skipped`` or ``failed``.
@@ -1012,6 +1028,8 @@ class RemindersOut(BaseModel):
         early_enabled: The earlier reminder is on, while the plan allows it.
         early_hours: How early the earlier reminder is: 48, 72 or 168 hours.
         note: The note added to reminders, or ``None``.
+        heading: The business's own reminder heading, or ``None`` for the standard one.
+        intro: The business's own opening message, or ``None`` for the standard one.
     """
 
     early_allowed: bool
@@ -1019,6 +1037,8 @@ class RemindersOut(BaseModel):
     early_enabled: bool
     early_hours: int
     note: str | None
+    heading: str | None
+    intro: str | None
 
 
 class RemindersBody(BaseModel):
@@ -1029,6 +1049,8 @@ class RemindersBody(BaseModel):
         early_enabled: Send the earlier reminder. Paid plans and the trial only.
         early_hours: 48, 72 or 168. Paid plans and the trial only.
         note: Up to 200 characters, one line, no links. An empty string clears it.
+        heading: Up to 60 characters, same rules. An empty string restores the standard heading.
+        intro: Up to 200 characters, same rules. An empty string restores the standard message.
     """
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -1037,6 +1059,40 @@ class RemindersBody(BaseModel):
     early_enabled: Annotated[bool, Field(strict=True)] | None = None
     early_hours: ReminderEarlyHours | None = None
     note: Annotated[str, StringConstraints(max_length=200)] | None = None
+    heading: Annotated[str, StringConstraints(max_length=60)] | None = None
+    intro: Annotated[str, StringConstraints(max_length=200)] | None = None
+
+    @field_validator("heading")
+    @classmethod
+    def check_heading(cls, value: str | None) -> str | None:
+        """Accept a heading that follows the text rules, or an empty one.
+
+        Args:
+            value: The submitted heading.
+
+        Returns:
+            The cleaned heading, or an empty string.
+
+        Raises:
+            TextRefusedError: If it has hidden characters or a link.
+        """
+        return clean_reminder_heading(value) if value else value
+
+    @field_validator("intro")
+    @classmethod
+    def check_intro(cls, value: str | None) -> str | None:
+        """Accept an opening message that follows the text rules, or an empty one.
+
+        Args:
+            value: The submitted message.
+
+        Returns:
+            The cleaned message, or an empty string.
+
+        Raises:
+            TextRefusedError: If it has hidden characters or a link.
+        """
+        return clean_reminder_intro(value) if value else value
 
     @field_validator("note")
     @classmethod
@@ -1056,7 +1112,7 @@ class RemindersBody(BaseModel):
 
     @model_validator(mode="after")
     def check_nulls(self) -> "RemindersBody":
-        """Refuse ``null`` for anything but the note.
+        """Refuse ``null`` for anything but the wording.
 
         Returns:
             The body.
@@ -1064,7 +1120,7 @@ class RemindersBody(BaseModel):
         Raises:
             ValueError: If a switch or the timing is ``null``.
         """
-        for name in sorted(self.model_fields_set - {"note"}):
+        for name in sorted(self.model_fields_set - {"note", "heading", "intro"}):
             if getattr(self, name) is None:
                 raise ValueError(f"{name} cannot be null")
         return self
@@ -1073,11 +1129,12 @@ class RemindersBody(BaseModel):
         """Turn the body into the service's changes.
 
         Returns:
-            Only the fields sent; an empty or ``null`` note clears it.
+            Only the fields sent; an empty or ``null`` note, heading or message clears it.
         """
         sent = {name: getattr(self, name) for name in self.model_fields_set}
-        if "note" in sent:
-            sent["note"] = sent["note"] or None
+        for name in ("note", "heading", "intro"):
+            if name in sent:
+                sent[name] = sent[name] or None
         return ReminderChanges(**sent)
 
 
@@ -1270,15 +1327,51 @@ def _setup_out(state: SetupState) -> SetupOut:
 
 
 class ReminderSampleBody(BaseModel):
-    """The note to show in a sample reminder, as typed, whether or not it is saved.
+    """The wording to show in a sample reminder, as typed, whether or not it is saved.
 
     Attributes:
         note: Up to 200 characters, one line, no links. Empty or missing means no note.
+        heading: Up to 60 characters, same rules. Empty or missing means the standard heading.
+        intro: Up to 200 characters, same rules. Empty or missing means the standard message.
     """
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     note: Annotated[str, StringConstraints(max_length=200)] | None = None
+    heading: Annotated[str, StringConstraints(max_length=60)] | None = None
+    intro: Annotated[str, StringConstraints(max_length=200)] | None = None
+
+    @field_validator("heading")
+    @classmethod
+    def check_heading(cls, value: str | None) -> str | None:
+        """Accept a heading that follows the text rules, or an empty one.
+
+        Args:
+            value: The submitted heading.
+
+        Returns:
+            The cleaned heading, or ``None`` when empty.
+
+        Raises:
+            TextRefusedError: If it has hidden characters or a link.
+        """
+        return clean_reminder_heading(value) if value else None
+
+    @field_validator("intro")
+    @classmethod
+    def check_intro(cls, value: str | None) -> str | None:
+        """Accept an opening message that follows the text rules, or an empty one.
+
+        Args:
+            value: The submitted message.
+
+        Returns:
+            The cleaned message, or ``None`` when empty.
+
+        Raises:
+            TextRefusedError: If it has hidden characters or a link.
+        """
+        return clean_reminder_intro(value) if value else None
 
     @field_validator("note")
     @classmethod
@@ -1336,6 +1429,8 @@ def _reminders_out(settings: ReminderSettings) -> RemindersOut:
         early_enabled=settings.early_enabled,
         early_hours=settings.early_hours,
         note=settings.note,
+        heading=settings.heading,
+        intro=settings.intro,
     )
 
 
@@ -1987,17 +2082,17 @@ def build_router(
 
     @router.post("/businesses/{business}/reminders/preview", response_model=ReminderPreviewOut)
     def post_reminder_preview(who: Account, business: Slug, body: ReminderSampleBody) -> ReminderPreviewOut:
-        """Show the reminder customers get, for a made-up booking, with the note as typed.
+        """Show the reminder customers get, for a made-up booking, with the wording as typed.
 
         Args:
             who: The verified account.
             business: Business slug.
-            body: The note to show.
+            body: The wording to show.
 
         Returns:
             The subject and HTML of the sample reminder.
         """
-        shown = answer(lambda: service().preview_reminder(who, business, body.note))
+        shown = answer(lambda: service().preview_reminder(who, business, body.note, body.heading, body.intro))
         return ReminderPreviewOut(subject=shown.subject, html=shown.html)
 
     @router.post("/businesses/{business}/reminders/test", response_model=ReminderTestOut)
@@ -2009,7 +2104,7 @@ def build_router(
         Args:
             who: The verified account.
             business: Business slug.
-            body: The note to show.
+            body: The wording to show.
             email: The address on the verified token.
 
         Returns:
@@ -2020,7 +2115,7 @@ def build_router(
         """
         if not email:
             raise HTTPException(status_code=422, detail="Your sign-in has no email address to send a test to.")
-        status = answer(lambda: service().send_reminder_test(who, business, email, body.note))
+        status = answer(lambda: service().send_reminder_test(who, business, email, body.note, body.heading, body.intro))
         if status == "sent":
             return ReminderTestOut(status="sent", to=email)
         return ReminderTestOut(status="skipped" if status == "skipped" else "failed", to=email)

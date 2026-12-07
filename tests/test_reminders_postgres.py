@@ -555,6 +555,16 @@ def test_reminder_wording_columns_are_optional_and_limited(shop: Shop, column: s
             set_business(shop, **{column: refused})
 
 
+def test_a_sent_reminder_uses_the_saved_heading_and_message(shop: Shop) -> None:
+    """The reminder that goes to a customer carries the wording saved for the business."""
+    set_business(shop, reminder_heading="Your visit", reminder_intro="see you tomorrow")
+    add(shop, 23 * HOUR)
+    shop.reminders.run()
+    message = next(m for m in shop.mailer.sent if m.to in shop.emails)
+    assert "Your visit" in message.text and ", see you tomorrow." in message.text
+    assert "See you soon" not in message.text
+
+
 def test_a_real_move_resets_the_earlier_reminder_attempts(world: World) -> None:  # noqa: F811
     """Moving through a manage link lets the earlier reminder be tried afresh for the new time."""
     reference, token = book(world)
@@ -590,6 +600,10 @@ def test_owners_change_reminders_within_their_plan(shop: Shop) -> None:
             None,
         )
         changed = owners.update_reminder_settings(account, slug[0], ReminderChanges(day_enabled=False, note="Hi"))
+        worded = owners.update_reminder_settings(account, slug[0], ReminderChanges(heading="Hello", intro="see you"))
+        assert (worded.heading, worded.intro, worded.note) == ("Hello", "see you", "Hi")
+        cleared = owners.update_reminder_settings(account, slug[0], ReminderChanges(heading=None, intro=None))
+        assert (cleared.heading, cleared.intro, cleared.note) == (None, None, "Hi")
         assert (changed.day_enabled, changed.note) == (False, "Hi")
         for refused in (ReminderChanges(early_enabled=False), ReminderChanges(early_hours=48, note="No")):
             with pytest.raises(InvalidChangeError):

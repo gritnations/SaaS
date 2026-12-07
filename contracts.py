@@ -50,6 +50,8 @@ __all__ = [
     "OwnerBusinessType",
     "OwnerEmail",
     "OwnerName",
+    "OwnerReminderHeading",
+    "OwnerReminderIntro",
     "OwnerReminderNote",
     "OwnerServiceName",
     "PHONE_PATTERN",
@@ -60,6 +62,8 @@ __all__ = [
     "PriceMinor",
     "ProviderId",
     "ProviderName",
+    "REMINDER_HEADING_MAX_LENGTH",
+    "REMINDER_INTRO_MAX_LENGTH",
     "REMINDER_NOTE_MAX_LENGTH",
     "Reference",
     "ReminderEarlyHours",
@@ -78,6 +82,8 @@ __all__ = [
     "StoredEmail",
     "StoredLink",
     "StoredPhone",
+    "StoredReminderHeading",
+    "StoredReminderIntro",
     "StoredReminderNote",
     "TextRefusedError",
     "TimeOffNote",
@@ -89,6 +95,8 @@ __all__ = [
     "clean_email",
     "clean_name",
     "clean_note",
+    "clean_reminder_heading",
+    "clean_reminder_intro",
     "clean_reminder_note",
     "from_row",
     "scripts",
@@ -426,11 +434,37 @@ def clean_note(value: str, field: str = "note", max_length: int = 1000) -> str:
 REMINDER_NOTE_MAX_LENGTH = 200
 """The longest note a business may add to its reminders."""
 
+REMINDER_HEADING_MAX_LENGTH = 60
+"""The longest heading a business may give its reminders."""
+
+REMINDER_INTRO_MAX_LENGTH = 200
+"""The longest opening message a business may give its reminders."""
+
 _LINK = re.compile(
     r"://|\bwww\.|\b[a-z0-9-]+\.(?:com|co|uk|net|org|io|app|link|ly|me|info|biz|sa|ae|eg|xyz|shop|site|online)\b",
     re.IGNORECASE,
 )
 """Text a mail program would turn into a link: a scheme, ``www.`` or a name ending in a common domain."""
+
+
+def _clean_reminder_text(value: str, field: str, max_length: int) -> str:
+    """Apply the name rule to owner text that goes into customer emails, and refuse links.
+
+    Args:
+        value: The text as typed.
+        field: The field named in a refusal.
+        max_length: The longest text allowed.
+
+    Returns:
+        The cleaned text.
+
+    Raises:
+        TextRefusedError: If it breaks the name rule, is too long or holds a link.
+    """
+    text = clean_name(value, field, max_length)
+    if _LINK.search(text):
+        raise _refuse(field, "links")
+    return text
 
 
 def clean_reminder_note(value: str) -> str:
@@ -448,10 +482,39 @@ def clean_reminder_note(value: str) -> str:
     Raises:
         TextRefusedError: If it breaks the name rule, is longer than :data:`REMINDER_NOTE_MAX_LENGTH` or holds a link.
     """
-    text = clean_name(value, "reminder_note", REMINDER_NOTE_MAX_LENGTH)
-    if _LINK.search(text):
-        raise _refuse("reminder_note", "links")
-    return text
+    return _clean_reminder_text(value, "reminder_note", REMINDER_NOTE_MAX_LENGTH)
+
+
+def clean_reminder_heading(value: str) -> str:
+    """Normalise a business's reminder heading, with the same rules as :func:`clean_reminder_note`.
+
+    Args:
+        value: The heading as typed.
+
+    Returns:
+        The cleaned heading.
+
+    Raises:
+        TextRefusedError: If it breaks the name rule, is longer than :data:`REMINDER_HEADING_MAX_LENGTH` or holds
+            a link.
+    """
+    return _clean_reminder_text(value, "reminder_heading", REMINDER_HEADING_MAX_LENGTH)
+
+
+def clean_reminder_intro(value: str) -> str:
+    """Normalise a business's reminder opening message, with the same rules as :func:`clean_reminder_note`.
+
+    Args:
+        value: The message as typed.
+
+    Returns:
+        The cleaned message.
+
+    Raises:
+        TextRefusedError: If it breaks the name rule, is longer than :data:`REMINDER_INTRO_MAX_LENGTH` or holds a
+            link.
+    """
+    return _clean_reminder_text(value, "reminder_intro", REMINDER_INTRO_MAX_LENGTH)
 
 
 OwnerReminderNote = Annotated[str, AfterValidator(clean_reminder_note)]
@@ -459,6 +522,18 @@ OwnerReminderNote = Annotated[str, AfterValidator(clean_reminder_note)]
 
 StoredReminderNote = Annotated[str, StringConstraints(min_length=1, max_length=REMINDER_NOTE_MAX_LENGTH)]
 """A reminder note, as stored. The same limits as the database."""
+
+OwnerReminderHeading = Annotated[str, AfterValidator(clean_reminder_heading)]
+"""A reminder heading as an owner enters it: one line, up to 60 characters, no links."""
+
+StoredReminderHeading = Annotated[str, StringConstraints(min_length=1, max_length=REMINDER_HEADING_MAX_LENGTH)]
+"""A reminder heading, as stored. The same limits as the database."""
+
+OwnerReminderIntro = Annotated[str, AfterValidator(clean_reminder_intro)]
+"""A reminder opening message as an owner enters it: one line, up to 200 characters, no links."""
+
+StoredReminderIntro = Annotated[str, StringConstraints(min_length=1, max_length=REMINDER_INTRO_MAX_LENGTH)]
+"""A reminder opening message, as stored. The same limits as the database."""
 
 ReminderEarlyHours = Literal[48, 72, 168]
 """How early the earlier reminder is sent, in hours. Must equal the database's check list."""

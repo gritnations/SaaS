@@ -337,26 +337,34 @@ class BookingNotifier(Protocol):
         """
         ...
 
-    def sample_reminder(self, business_id: str, to: str, note: str | None) -> Message | None:
+    def sample_reminder(
+        self, business_id: str, to: str, note: str | None, heading: str | None = None, intro: str | None = None
+    ) -> Message | None:
         """Build the reminder a customer would get, for a made-up booking, using the given note.
 
         Args:
             business_id: The business's internal identifier.
             to: Where the message is addressed.
             note: The note to show, or ``None``.
+            heading: The heading to show, or ``None`` for the standard one.
+            intro: The opening message to show, or ``None`` for the standard one.
 
         Returns:
             The message, or ``None`` when the business is gone.
         """
         ...
 
-    def send_reminder_test(self, business_id: str, to: str, note: str | None) -> str:
+    def send_reminder_test(
+        self, business_id: str, to: str, note: str | None, heading: str | None = None, intro: str | None = None
+    ) -> str:
         """Send the sample reminder to one address and record it.
 
         Args:
             business_id: The business's internal identifier.
             to: The address to send to.
             note: The note to show, or ``None``.
+            heading: The heading to show, or ``None`` for the standard one.
+            intro: The opening message to show, or ``None`` for the standard one.
 
         Returns:
             ``sent``, ``skipped``, ``failed`` or ``dropped``.
