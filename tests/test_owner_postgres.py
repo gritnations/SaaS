@@ -26,6 +26,7 @@ from test_payments_postgres import FakeProvider
 from booking.owner import (
     ConflictError,
     HoursBlock,
+    InvalidChangeError,
     OwnerService,
     OwnerServiceRecord,
     ServiceChanges,
@@ -471,3 +472,67 @@ def test_returning_customers_had_a_confirmed_appointment_before_this_week(pair: 
     now = datetime(2026, 10, 28, 12, tzinfo=UTC)
     assert pair.owners.week_figures(pair.owner_a, pair.a, now).returning_customers == 1
     assert pair.owners.week_figures(pair.owner_b, pair.b, now).returning_customers == 0
+
+
+def test_period_figures_count_complete_weeks_against_the_ones_before(pair: Pair) -> None:
+    """The week in progress is left out, edges follow local Mondays and returning means booked before the period.
+
+    "Now" is Wednesday 28 October 2026, so four weeks run from 28 September to 25 October, and the four before from
+    31 August. Britain is an hour ahead of UTC until 25 October, when its clocks go back.
+    """
+    rows = [
+        # (UTC start, status, payment_status, price, email)
+        ("2026-08-30 22:30", "confirmed", "paid", 100, "old@example.com"),  # before both periods
+        ("2026-08-30 23:30", "confirmed", "paid", 200, "a@example.com"),  # previous: its first half hour
+        ("2026-09-27 22:30", "confirmed", "paid", 300, "b@example.com"),  # previous: its last half hour
+        ("2026-09-27 23:30", "confirmed", "paid", 1200, "OLD@example.com"),  # period: first half hour, returning
+        ("2026-10-06 10:00", "confirmed", "at_venue", 500, "b@example.com"),  # period, returning
+        ("2026-10-07 10:00", "confirmed", "paid", 800, "new@example.com"),  # twice in the period only
+        ("2026-10-14 10:00", "confirmed", "at_venue", 600, "new@example.com"),
+        ("2026-10-15 10:00", "cancelled", "refunded", 900, "c@example.com"),
+        ("2026-10-16 10:00", "pending_payment", "awaiting", 700, "d@example.com"),
+        ("2026-10-26 10:00", "confirmed", "paid", 400, "a@example.com"),  # week in progress
+    ]
+    with pair_database() as connection:
+        ids: Any = connection.execute(
+            "SELECT b.id, s.id FROM businesses b JOIN services s ON s.business_id = b.id WHERE b.slug = %s",
+            (pair.a,),
+        ).fetchone()
+        for number, (start, status, payment, price, email) in enumerate(rows):
+            starts_at = datetime.fromisoformat(start).replace(tzinfo=UTC)
+            ends_at = starts_at + timedelta(minutes=30)
+            cancelled = status == "cancelled"
+            hold = datetime.now(UTC) + timedelta(hours=1) if status == "pending_payment" else None
+            connection.execute(
+                "INSERT INTO bookings (business_id, service_id, reference, status, starts_at, ends_at, "
+                "blocked_until, price_minor, customer_name, customer_email, payment_status, hold_expires_at, "
+                "cancelled_at, cancelled_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'C', %s, %s, %s, %s, %s)",
+                (
+                    *ids,
+                    f"PERD{number:06d}",
+                    status,
+                    starts_at,
+                    ends_at,
+                    ends_at,
+                    price,
+                    email,
+                    payment,
+                    hold,
+                    starts_at if cancelled else None,
+                    "owner" if cancelled else None,
+                ),
+            )
+    now = datetime(2026, 10, 28, 12, tzinfo=UTC)
+    found = pair.owners.period_figures(pair.owner_a, pair.a, 4, now)
+    assert (found.first_day.isoformat(), found.last_day.isoformat()) == ("2026-09-28", "2026-10-25")
+    assert (found.bookings, found.bookings_previous, found.cancelled) == (4, 2, 1)
+    assert (found.paid_online_minor, found.due_at_venue_minor) == (2000, 1100)
+    assert found.returning_customers == 2
+    other = pair.owners.period_figures(pair.owner_b, pair.b, 4, now)
+    assert (other.bookings, other.bookings_previous, other.cancelled, other.returning_customers) == (0, 0, 0, 0)
+    year = pair.owners.period_figures(pair.owner_a, pair.a, 52, now)
+    assert (year.first_day.isoformat(), year.bookings, year.bookings_previous) == ("2025-10-27", 7, 0)
+    with pytest.raises(InvalidChangeError):
+        pair.owners.period_figures(pair.owner_a, pair.a, 5, now)
+    with pytest.raises(NotFoundError):
+        pair.owners.period_figures(pair.owner_a, pair.b, 4, now)

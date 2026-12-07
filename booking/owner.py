@@ -640,6 +640,39 @@ class WeekFigures(BaseModel):
     returning_customers: int
 
 
+PERIOD_WEEKS = (4, 13, 52)
+"""The period lengths, in complete weeks, that the longer figures can be read for."""
+
+
+class PeriodFigures(BaseModel):
+    """A business's figures for a run of complete weeks, in its time zone, by when each appointment starts.
+
+    Attributes:
+        weeks: How many weeks the period holds.
+        first_day: The Monday the period starts on.
+        last_day: The Sunday the period ends on.
+        bookings: Confirmed appointments in the period.
+        bookings_previous: Confirmed appointments in the period of the same length just before.
+        cancelled: Cancelled appointments in the period, whoever cancelled them.
+        paid_online_minor: The price of the period's confirmed appointments that are paid online, in minor units.
+        due_at_venue_minor: The price of the period's confirmed appointments to be paid at the venue, in minor units.
+        returning_customers: People with a confirmed appointment in the period who also had one before it,
+            told apart by email address, ignoring capitals.
+    """
+
+    model_config = STRICT
+
+    weeks: int
+    first_day: date
+    last_day: date
+    bookings: int
+    bookings_previous: int
+    cancelled: int
+    paid_online_minor: int
+    due_at_venue_minor: int
+    returning_customers: int
+
+
 _WEEK_FIGURES = (
     "SELECT count(*) FILTER (WHERE status = 'confirmed' AND starts_at >= %(monday)s), "
     "count(*) FILTER (WHERE status = 'confirmed' AND starts_at < %(monday)s), "
@@ -650,7 +683,10 @@ _WEEK_FIGURES = (
     "AND starts_at >= %(monday)s), 0)::bigint "
     "FROM bookings WHERE business_id = %(business)s AND starts_at >= %(previous)s AND starts_at < %(next)s"
 )
-"""Count two weeks of one business's bookings in one statement. Unpaid holds are neither confirmed nor cancelled."""
+"""Count a period and the one before it in one statement. Unpaid holds are neither confirmed nor cancelled.
+
+The period runs from ``monday`` to ``next``; the one before it starts at ``previous``.
+"""
 
 _RETURNING_CUSTOMERS = (
     "SELECT count(DISTINCT lower(w.customer_email)) FROM bookings w "
@@ -659,7 +695,7 @@ _RETURNING_CUSTOMERS = (
     "AND lower(w.customer_email) IN (SELECT lower(e.customer_email) FROM bookings e "
     "WHERE e.business_id = %(business)s AND e.status = 'confirmed' AND e.starts_at < %(monday)s)"
 )
-"""Count this week's customers who had a confirmed appointment with the same business before this week."""
+"""Count the period's customers who had a confirmed appointment with the same business before the period."""
 
 
 class ReminderSettings(BaseModel):
@@ -1112,6 +1148,53 @@ class OwnerService:
             week_start=monday,
             bookings=row[0],
             bookings_last_week=row[1],
+            cancelled=row[2],
+            paid_online_minor=row[3],
+            due_at_venue_minor=row[4],
+            returning_customers=returning[0],
+        )
+
+    def period_figures(self, account: str, slug: str, weeks: int, now: datetime | None = None) -> PeriodFigures:
+        """Count the last complete weeks against the same number of weeks before them.
+
+        The week in progress is left out. Owner only.
+
+        Args:
+            account: The verified account identifier.
+            slug: The business's public identifier.
+            weeks: The period's length, one of :data:`PERIOD_WEEKS`.
+            now: The moment that decides which week is in progress. ``None`` means the present.
+
+        Returns:
+            The figures.
+
+        Raises:
+            InvalidChangeError: If ``weeks`` is not one of :data:`PERIOD_WEEKS`.
+            NotFoundError: If the account does not manage the business.
+            PermissionDeniedError: If the account is a staff member.
+        """
+        if weeks not in PERIOD_WEEKS:
+            raise InvalidChangeError("unknown period")
+        with self._database.connection() as connection:
+            business = self._member_business(connection, account, slug)
+            zone = business.zone
+            today = (now or datetime.now(UTC)).astimezone(zone).date()
+            end = today - timedelta(days=today.weekday())
+            start = end - timedelta(weeks=weeks)
+            bounds = {
+                "business": business.id,
+                "previous": datetime.combine(start - timedelta(weeks=weeks), time.min, zone),
+                "monday": datetime.combine(start, time.min, zone),
+                "next": datetime.combine(end, time.min, zone),
+            }
+            row: Any = connection.execute(_WEEK_FIGURES, bounds).fetchone()
+            returning: Any = connection.execute(_RETURNING_CUSTOMERS, bounds).fetchone()
+        return PeriodFigures(
+            weeks=weeks,
+            first_day=start,
+            last_day=end - timedelta(days=1),
+            bookings=row[0],
+            bookings_previous=row[1],
             cancelled=row[2],
             paid_online_minor=row[3],
             due_at_venue_minor=row[4],

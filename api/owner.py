@@ -8,6 +8,8 @@ Routes:
     * ``GET /owner/me``: the businesses the account manages.
     * ``GET /owner/businesses/{business}/bookings``: bookings with customer details for a run of days.
     * ``GET /owner/businesses/{business}/week-figures``: this week's totals against last week's.
+    * ``GET /owner/businesses/{business}/period-figures``: the last 4, 13 or 52 complete weeks against the same
+      number before them.
     * ``GET /owner/businesses/{business}/bookings/{reference}``: one booking by reference.
     * ``POST /owner/businesses/{business}/bookings``: add a booking for a customer (phone or walk-in).
     * ``GET /owner/businesses/{business}/open-times``: the sessions the business may book a customer into.
@@ -46,6 +48,7 @@ from booking.owner import (
     BUSINESS_TYPE_PATTERN,
     CLEARABLE_SETTINGS,
     MAX_DAYS_PER_REQUEST,
+    PERIOD_WEEKS,
     REGION_PATTERN,
     ConflictError,
     HoursBlock,
@@ -54,6 +57,7 @@ from booking.owner import (
     NewBusiness,
     OwnerBooking,
     OwnerServiceRecord,
+    PeriodFigures,
     PermissionDeniedError,
     ReminderChanges,
     ReminderPreview,
@@ -123,6 +127,19 @@ class OwnerBackend(Protocol):
 
         Returns:
             The memberships.
+        """
+        ...
+
+    def period_figures(self, account: str, slug: str, weeks: int) -> PeriodFigures:
+        """See :meth:`booking.owner.OwnerService.period_figures`.
+
+        Args:
+            account: The verified account identifier.
+            slug: Business slug.
+            weeks: The period's length.
+
+        Returns:
+            The figures.
         """
         ...
 
@@ -697,6 +714,49 @@ class BookingsOut(BaseModel):
 
     time_zone: str
     bookings: list[OwnerBookingOut]
+
+
+def _period_weeks(value: int) -> int:
+    """Accept only the period lengths the figures are offered for.
+
+    Args:
+        value: The number of weeks asked for.
+
+    Returns:
+        The same number.
+
+    Raises:
+        ValueError: If it is not one of :data:`booking.owner.PERIOD_WEEKS`.
+    """
+    if value not in PERIOD_WEEKS:
+        raise ValueError("unknown period")
+    return value
+
+
+class PeriodFiguresOut(BaseModel):
+    """A run of complete weeks against the same number of weeks before it.
+
+    Attributes:
+        weeks: How many weeks the period holds.
+        first_day: The Monday the period starts on, in the business's time zone.
+        last_day: The Sunday the period ends on.
+        bookings: Confirmed appointments in the period.
+        bookings_previous: Confirmed appointments in the period just before.
+        cancelled: Cancelled appointments in the period.
+        paid_online_minor: Paid online for the period's confirmed appointments, in minor units.
+        due_at_venue_minor: To be paid at the venue for the period's confirmed appointments, in minor units.
+        returning_customers: The period's customers who also had a confirmed appointment before it.
+    """
+
+    weeks: int
+    first_day: date
+    last_day: date
+    bookings: int
+    bookings_previous: int
+    cancelled: int
+    paid_online_minor: int
+    due_at_venue_minor: int
+    returning_customers: int
 
 
 class WeekFiguresOut(BaseModel):
@@ -1903,6 +1963,23 @@ def build_router(
         """
         found = answer(lambda: service().week_figures(who, business))
         return WeekFiguresOut(**found.model_dump())
+
+    @router.get("/businesses/{business}/period-figures", response_model=PeriodFiguresOut)
+    def period_figures(
+        who: Account, business: Slug, weeks: Annotated[int, AfterValidator(_period_weeks), Query()] = 4
+    ) -> PeriodFiguresOut:
+        """Read the last complete weeks against the same number before them. Owner only.
+
+        Args:
+            who: The verified account.
+            business: Business slug.
+            weeks: The period's length.
+
+        Returns:
+            The figures.
+        """
+        found = answer(lambda: service().period_figures(who, business, weeks))
+        return PeriodFiguresOut(**found.model_dump())
 
     @router.get("/businesses/{business}/bookings/{reference}", response_model=OwnerBookingOut)
     def booking(
