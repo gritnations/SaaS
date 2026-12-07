@@ -65,6 +65,7 @@ from booking.owner import (
     SetupState,
     TimeOff,
     TooManyRequestsError,
+    WeekFigures,
 )
 from booking.payments import InvalidOptionsError, PaymentsBackend, PaymentSettings, PlanRequiredError
 from booking.refunds import RefundUnavailableError
@@ -121,6 +122,18 @@ class OwnerBackend(Protocol):
 
         Returns:
             The memberships.
+        """
+        ...
+
+    def week_figures(self, account: str, slug: str) -> WeekFigures:
+        """See :meth:`booking.owner.OwnerService.week_figures`.
+
+        Args:
+            account: The verified account identifier.
+            slug: Business slug.
+
+        Returns:
+            The figures.
         """
         ...
 
@@ -683,6 +696,26 @@ class BookingsOut(BaseModel):
 
     time_zone: str
     bookings: list[OwnerBookingOut]
+
+
+class WeekFiguresOut(BaseModel):
+    """This week's figures against last week's.
+
+    Attributes:
+        week_start: The Monday the figures are for, in the business's time zone.
+        bookings: Confirmed appointments this week, including those still to come.
+        bookings_last_week: Confirmed appointments in the week before.
+        cancelled: Cancelled appointments this week.
+        paid_online_minor: Paid online for this week's confirmed appointments, in minor units.
+        due_at_venue_minor: To be paid at the venue for this week's confirmed appointments, in minor units.
+    """
+
+    week_start: date
+    bookings: int
+    bookings_last_week: int
+    cancelled: int
+    paid_online_minor: int
+    due_at_venue_minor: int
 
 
 class SearchOut(BaseModel):
@@ -1853,6 +1886,20 @@ def build_router(
         """
         found, items = answer(lambda: service().bookings(who, business, start, days))
         return BookingsOut(time_zone=found.time_zone, bookings=[_booking_out(found, item) for item in items])
+
+    @router.get("/businesses/{business}/week-figures", response_model=WeekFiguresOut)
+    def week_figures(who: Account, business: Slug) -> WeekFiguresOut:
+        """Read this week's figures against last week's. Owner only.
+
+        Args:
+            who: The verified account.
+            business: Business slug.
+
+        Returns:
+            The figures.
+        """
+        found = answer(lambda: service().week_figures(who, business))
+        return WeekFiguresOut(**found.model_dump())
 
     @router.get("/businesses/{business}/bookings/{reference}", response_model=OwnerBookingOut)
     def booking(

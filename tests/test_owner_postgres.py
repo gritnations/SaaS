@@ -147,6 +147,7 @@ def test_an_owner_cannot_reach_another_business(pair: Pair) -> None:
     attempts: list[Callable[[], object]] = [
         lambda: pair.owners.bookings(owner, other, datetime.now(UTC).date(), 7),
         lambda: pair.owners.booking_by_reference(owner, other, pair.ref_b),
+        lambda: pair.owners.week_figures(owner, other),
         lambda: pair.owners.search_bookings(owner, other, pair.ref_b),
         lambda: pair.owners.services(owner, other),
         lambda: pair.owners.update_service(owner, other, "hour", ServiceChanges(active=False)),
@@ -367,3 +368,58 @@ def test_the_set_up_record_refuses_unusable_changes(changes: dict[str, Any]) -> 
     """A step cannot be taken back, cleared or given as another type."""
     with pytest.raises(ValueError):
         SetupChanges(**changes)
+
+
+def test_week_figures_count_each_week_by_local_start(pair: Pair) -> None:
+    """Weeks run Monday to Sunday in the business's time zone; holds and other businesses are left out.
+
+    The clocks go back on 25 October 2026, so Monday 26 October starts at 00:00 UTC and Monday 19 October at
+    23:00 UTC the evening before.
+    """
+    rows = [
+        # (UTC start, status, payment_status, price)
+        ("2026-10-18 22:30", "confirmed", "at_venue", 100),  # Sunday 23:30 local: two weeks ago
+        ("2026-10-18 23:30", "confirmed", "at_venue", 200),  # Monday 00:30 local: last week
+        ("2026-10-25 23:30", "confirmed", "paid", 300),  # Sunday 23:30 local: last week
+        ("2026-10-26 00:30", "confirmed", "paid", 1200),  # this week
+        ("2026-10-27 10:00", "confirmed", "paid", 800),  # this week
+        ("2026-10-28 10:00", "confirmed", "at_venue", 500),  # this week
+        ("2026-10-29 10:00", "cancelled", "refunded", 900),  # this week, cancelled
+        ("2026-10-30 10:00", "pending_payment", "awaiting", 700),  # a hold: not counted
+        ("2026-11-02 00:30", "confirmed", "paid", 600),  # next week
+    ]
+    with pair_database() as connection:
+        business_id, service_id = connection.execute(
+            "SELECT b.id, s.id FROM businesses b JOIN services s ON s.business_id = b.id WHERE b.slug = %s",
+            (pair.a,),
+        ).fetchone()  # type: ignore[misc]
+        for number, (start, status, payment, price) in enumerate(rows):
+            starts_at = datetime.fromisoformat(start).replace(tzinfo=UTC)
+            ends_at = starts_at + timedelta(minutes=30)
+            hold = datetime.now(UTC) + timedelta(hours=1) if status == "pending_payment" else None
+            connection.execute(
+                "INSERT INTO bookings (business_id, service_id, reference, status, starts_at, ends_at, "
+                "blocked_until, price_minor, customer_name, customer_email, payment_status, hold_expires_at, "
+                "cancelled_at, cancelled_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'C', 'c@example.com', %s, %s, "
+                "%s, %s)",
+                (
+                    business_id,
+                    service_id,
+                    f"WEEK{number:06d}",
+                    status,
+                    starts_at,
+                    ends_at,
+                    ends_at,
+                    price,
+                    payment,
+                    hold,
+                    starts_at if status == "cancelled" else None,
+                    "owner" if status == "cancelled" else None,
+                ),
+            )
+    found = pair.owners.week_figures(pair.owner_a, pair.a, datetime(2026, 10, 28, 12, tzinfo=UTC))
+    assert found.week_start.isoformat() == "2026-10-26"
+    assert (found.bookings, found.bookings_last_week, found.cancelled) == (3, 2, 1)
+    assert (found.paid_online_minor, found.due_at_venue_minor) == (2000, 500)
+    other = pair.owners.week_figures(pair.owner_b, pair.b, datetime(2026, 10, 28, 12, tzinfo=UTC))
+    assert (other.bookings, other.bookings_last_week, other.cancelled, other.paid_online_minor) == (0, 0, 0, 0)

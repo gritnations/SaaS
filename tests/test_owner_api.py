@@ -36,6 +36,7 @@ from booking.owner import (
     SetupState,
     TimeOff,
     TooManyRequestsError,
+    WeekFigures,
 )
 from booking.service import (
     BookingRequest,
@@ -186,6 +187,26 @@ class FakeOwners:
         """
         self._record("memberships", account)
         return [Membership(slug="example", name="Example Advisory", role="owner", time_zone="Asia/Riyadh")]
+
+    def week_figures(self, account: str, slug: str) -> WeekFigures:
+        """Return fixed figures.
+
+        Args:
+            account: The account.
+            slug: Business slug.
+
+        Returns:
+            The figures.
+        """
+        self._record("week_figures", account, slug)
+        return WeekFigures(
+            week_start=date(2026, 10, 19),
+            bookings=7,
+            bookings_last_week=5,
+            cancelled=1,
+            paid_online_minor=2400,
+            due_at_venue_minor=1200,
+        )
 
     def bookings(self, account: str, slug: str, start: date, days: int) -> tuple[Business, list[OwnerBooking]]:
         """Return one booking.
@@ -573,6 +594,7 @@ def signed_in(owners: FakeOwners | None = None) -> TestClient:
 ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
     ("get", "/owner/me", None),
     ("get", "/owner/businesses/example/bookings?start=2026-10-19", None),
+    ("get", "/owner/businesses/example/week-figures", None),
     ("get", "/owner/businesses/example/bookings/ZA2JBN2C5B", None),
     ("post", "/owner/businesses/example/bookings/search", {"query": "Sam"}),
     ("get", "/owner/businesses/example/services", None),
@@ -644,6 +666,22 @@ def test_me_lists_the_accounts_businesses() -> None:
         ]
     }
     assert owners.calls == [("memberships", (ACCOUNT,))]
+
+
+def test_week_figures_are_returned_as_numbers_only() -> None:
+    """The answer holds the week and its totals, with no customer details."""
+    owners = FakeOwners()
+    response = signed_in(owners).get("/owner/businesses/example/week-figures", headers=GOOD)
+    assert response.status_code == 200
+    assert response.json() == {
+        "week_start": "2026-10-19",
+        "bookings": 7,
+        "bookings_last_week": 5,
+        "cancelled": 1,
+        "paid_online_minor": 2400,
+        "due_at_venue_minor": 1200,
+    }
+    assert owners.calls == [("week_figures", (ACCOUNT, "example"))]
 
 
 def test_bookings_show_customer_details_in_local_time() -> None:

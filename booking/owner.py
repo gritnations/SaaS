@@ -615,6 +615,41 @@ class SearchResult(BaseModel):
     more: bool
 
 
+class WeekFigures(BaseModel):
+    """A business's figures for one week, Monday to Sunday in its time zone, by when each appointment starts.
+
+    Attributes:
+        week_start: The Monday the figures are for.
+        bookings: Confirmed appointments this week, including those still to come.
+        bookings_last_week: Confirmed appointments in the week before.
+        cancelled: Cancelled appointments this week, whoever cancelled them.
+        paid_online_minor: The price of this week's confirmed appointments that are paid online, in minor units.
+        due_at_venue_minor: The price of this week's confirmed appointments to be paid at the venue, in minor units.
+    """
+
+    model_config = STRICT
+
+    week_start: date
+    bookings: int
+    bookings_last_week: int
+    cancelled: int
+    paid_online_minor: int
+    due_at_venue_minor: int
+
+
+_WEEK_FIGURES = (
+    "SELECT count(*) FILTER (WHERE status = 'confirmed' AND starts_at >= %(monday)s), "
+    "count(*) FILTER (WHERE status = 'confirmed' AND starts_at < %(monday)s), "
+    "count(*) FILTER (WHERE status = 'cancelled' AND starts_at >= %(monday)s), "
+    "COALESCE(sum(price_minor) FILTER (WHERE status = 'confirmed' AND payment_status = 'paid' "
+    "AND starts_at >= %(monday)s), 0)::bigint, "
+    "COALESCE(sum(price_minor) FILTER (WHERE status = 'confirmed' AND payment_status = 'at_venue' "
+    "AND starts_at >= %(monday)s), 0)::bigint "
+    "FROM bookings WHERE business_id = %(business)s AND starts_at >= %(previous)s AND starts_at < %(next)s"
+)
+"""Count two weeks of one business's bookings in one statement. Unpaid holds are neither confirmed nor cancelled."""
+
+
 class ReminderSettings(BaseModel):
     """A business's reminder settings.
 
@@ -1030,6 +1065,44 @@ class OwnerService:
                 (business.id, period_start, period_end),
             ).fetchall()
         return business, [from_row(OwnerBooking, row) for row in rows]
+
+    def week_figures(self, account: str, slug: str, now: datetime | None = None) -> WeekFigures:
+        """Count this week's bookings against last week's, with cancellations and money. Owner only.
+
+        Args:
+            account: The verified account identifier.
+            slug: The business's public identifier.
+            now: The moment that decides which week is "this week". ``None`` means the present.
+
+        Returns:
+            The figures.
+
+        Raises:
+            NotFoundError: If the account does not manage the business.
+            PermissionDeniedError: If the account is a staff member.
+        """
+        with self._database.connection() as connection:
+            business = self._member_business(connection, account, slug)
+            zone = business.zone
+            today = (now or datetime.now(UTC)).astimezone(zone).date()
+            monday = today - timedelta(days=today.weekday())
+            row: Any = connection.execute(
+                _WEEK_FIGURES,
+                {
+                    "business": business.id,
+                    "previous": datetime.combine(monday - timedelta(days=7), time.min, zone),
+                    "monday": datetime.combine(monday, time.min, zone),
+                    "next": datetime.combine(monday + timedelta(days=7), time.min, zone),
+                },
+            ).fetchone()
+        return WeekFigures(
+            week_start=monday,
+            bookings=row[0],
+            bookings_last_week=row[1],
+            cancelled=row[2],
+            paid_online_minor=row[3],
+            due_at_venue_minor=row[4],
+        )
 
     def booking_by_reference(self, account: str, slug: str, reference: str) -> tuple[Business, OwnerBooking]:
         """Find one booking by its reference.
