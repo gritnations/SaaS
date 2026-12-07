@@ -20,11 +20,14 @@ function total(minor) {
   return new Intl.NumberFormat("en-GB", { style: "currency", currency, maximumFractionDigits: 0 }).format(0);
 }
 
-/** Clear the figures, so that one period's numbers never sit under another's name. */
+/**
+ * Clear the figures, so that one period's numbers never sit under another's name. The two text lines keep a
+ * non-breaking space, so that they keep their height and nothing on the page moves while the next period loads.
+ */
 function clear() {
   for (const id of VALUES) byId(id).textContent = "–";
-  byId("in-compare").textContent = "";
-  byId("head-sub").textContent = "";
+  byId("in-compare").textContent = " ";
+  byId("head-sub").textContent = " ";
 }
 
 /**
