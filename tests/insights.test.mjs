@@ -51,6 +51,14 @@ test("a missing or wrong value shows nothing", () => {
   assert.equal(periodFigures(null), null);
 });
 
+test("a day that does not exist shows nothing", () => {
+  for (const day of ["2026-13-01", "2026-13-99", "2026-02-31", "2026-11-31", "2026-00-10"]) {
+    assert.equal(periodFigures({ ...answer, first_day: day }), null, day);
+    assert.equal(periodFigures({ ...answer, last_day: day }), null, day);
+  }
+  assert.notEqual(periodFigures({ ...answer, first_day: "2028-02-29" }), null);
+});
+
 test("the comparison names the period's length", () => {
   assert.equal(periodComparison(30, 24, 4), "6 more than the 4 weeks before");
   assert.equal(periodComparison(24, 25, 13), "1 fewer than the 13 weeks before");

@@ -16,6 +16,18 @@ const FIELDS = {
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
+ * Whether a value is a day that exists, as YYYY-MM-DD.
+ * @param {unknown} value The value from the server.
+ * @returns {boolean} False for another shape, and for days such as 31 February or month 13.
+ */
+function isDay(value) {
+  if (typeof value !== "string" || !DAY.test(value)) return false;
+  const time = Date.parse(`${value}T12:00:00Z`);
+  // An impossible day either fails to parse or rolls over into the next month.
+  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(value);
+}
+
+/**
  * Read the server's figures. Anything missing or wrong means nothing is shown, so that a broken answer never
  * appears as zeros.
  * @param {unknown} data The answer from the server.
@@ -23,7 +35,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
  *   cancelled: number, paidOnline: number, payAtVenue: number, returning: number} | null} The figures, or null.
  */
 export function periodFigures(data) {
-  if (!PERIODS.includes(data?.weeks) || !DAY.test(data.first_day) || !DAY.test(data.last_day)) return null;
+  if (!PERIODS.includes(data?.weeks) || !isDay(data.first_day) || !isDay(data.last_day)) return null;
   const figures = { weeks: data.weeks, firstDay: data.first_day, lastDay: data.last_day };
   for (const [field, name] of Object.entries(FIELDS)) {
     const value = data[field];
