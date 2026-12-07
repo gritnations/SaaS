@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https://*.supabase.co https://*.gritnations.co.uk; base-uri 'none'; form-action 'none'"
+    />
+    <title>Insights</title>
+    <link rel="stylesheet" href="/assets/gn.css" />
+    <link rel="stylesheet" href="/assets/app.css" />
+    <script type="module" src="/assets/insights.js"></script>
+  </head>
+  <body class="app">
+    <aside class="side" id="side" aria-label="Main menu"></aside>
+    <main class="main">
+      <header class="head">
+        <div>
+          <span class="muted small" id="head-sub"></span>
+          <h1 id="head-title">Insights</h1>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Period">
+          <button type="button" role="tab" id="tab-4" aria-selected="true">4 weeks</button>
+          <button type="button" role="tab" id="tab-13" aria-selected="false">13 weeks</button>
+          <button type="button" role="tab" id="tab-52" aria-selected="false">52 weeks</button>
+        </div>
+      </header>
+      <p class="notice warn" id="app-msg" role="alert" hidden></p>
+
+      <section class="panel week" aria-labelledby="in-h">
+        <h2 id="in-h">Your figures</h2>
+        <div class="stats" role="status">
+          <div class="wide"><strong id="in-count">–</strong><span>Bookings</span><span id="in-compare"></span></div>
+          <div><strong id="in-paid">–</strong><span>Paid online</span></div>
+          <div><strong id="in-venue">–</strong><span>Pay at venue</span></div>
+          <div><strong id="in-cancelled">–</strong><span>Cancelled</span></div>
+          <div><strong id="in-returning">–</strong><span>Returning customers</span></div>
+        </div>
+        <p class="small muted">Complete weeks, counted by appointment date. This week isn't included.</p>
+      </section>
+    </main>
+    <nav class="bottom-nav" id="bottom" aria-label="Main menu"></nav>
+  </body>
+</html>

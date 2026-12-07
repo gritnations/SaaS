@@ -635,6 +635,11 @@ body.app {
   gap: 14px;
 }
 
+/* Inside a card the link lines up with the card's own text. */
+.week .see-all {
+  padding: 12px 0 0;
+}
+
 .stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

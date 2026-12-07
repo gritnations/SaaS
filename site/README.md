@@ -19,6 +19,7 @@ launched. They are not served by the API's host; the customer pages in `public/`
 | `app/payments/` | Stripe connection and how customers pay.                                  |
 | `app/look/`     | Page design: look editor with live preview, and the website button.       |
 | `app/plan/`     | Plan, upgrades, the subscription portal, and cancel with a refund.         |
+| `app/insights/` | Owner figures for the last 4, 13 or 52 complete weeks.                    |
 | `app/more/`     | Phone menu page: Opening hours, Payments, Your plan, Sign out.            |
 | `app/setup/`    | Creates the business after a new owner confirms their email.              |
 
