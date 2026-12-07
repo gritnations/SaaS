@@ -206,6 +206,7 @@ class FakeOwners:
             cancelled=1,
             paid_online_minor=2400,
             due_at_venue_minor=1200,
+            returning_customers=3,
         )
 
     def bookings(self, account: str, slug: str, start: date, days: int) -> tuple[Business, list[OwnerBooking]]:
@@ -680,6 +681,7 @@ def test_week_figures_are_returned_as_numbers_only() -> None:
         "cancelled": 1,
         "paid_online_minor": 2400,
         "due_at_venue_minor": 1200,
+        "returning_customers": 3,
     }
     assert owners.calls == [("week_figures", (ACCOUNT, "example"))]
 

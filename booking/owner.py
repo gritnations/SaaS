@@ -625,6 +625,8 @@ class WeekFigures(BaseModel):
         cancelled: Cancelled appointments this week, whoever cancelled them.
         paid_online_minor: The price of this week's confirmed appointments that are paid online, in minor units.
         due_at_venue_minor: The price of this week's confirmed appointments to be paid at the venue, in minor units.
+        returning_customers: People with a confirmed appointment this week who also had one before this week,
+            told apart by email address, ignoring capitals.
     """
 
     model_config = STRICT
@@ -635,6 +637,7 @@ class WeekFigures(BaseModel):
     cancelled: int
     paid_online_minor: int
     due_at_venue_minor: int
+    returning_customers: int
 
 
 _WEEK_FIGURES = (
@@ -648,6 +651,15 @@ _WEEK_FIGURES = (
     "FROM bookings WHERE business_id = %(business)s AND starts_at >= %(previous)s AND starts_at < %(next)s"
 )
 """Count two weeks of one business's bookings in one statement. Unpaid holds are neither confirmed nor cancelled."""
+
+_RETURNING_CUSTOMERS = (
+    "SELECT count(DISTINCT lower(w.customer_email)) FROM bookings w "
+    "WHERE w.business_id = %(business)s AND w.status = 'confirmed' "
+    "AND w.starts_at >= %(monday)s AND w.starts_at < %(next)s "
+    "AND lower(w.customer_email) IN (SELECT lower(e.customer_email) FROM bookings e "
+    "WHERE e.business_id = %(business)s AND e.status = 'confirmed' AND e.starts_at < %(monday)s)"
+)
+"""Count this week's customers who had a confirmed appointment with the same business before this week."""
 
 
 class ReminderSettings(BaseModel):
@@ -1067,7 +1079,9 @@ class OwnerService:
         return business, [from_row(OwnerBooking, row) for row in rows]
 
     def week_figures(self, account: str, slug: str, now: datetime | None = None) -> WeekFigures:
-        """Count this week's bookings against last week's, with cancellations and money. Owner only.
+        """Count this week's bookings against last week's, with cancellations, money and returning customers.
+
+        Owner only.
 
         Args:
             account: The verified account identifier.
@@ -1086,15 +1100,14 @@ class OwnerService:
             zone = business.zone
             today = (now or datetime.now(UTC)).astimezone(zone).date()
             monday = today - timedelta(days=today.weekday())
-            row: Any = connection.execute(
-                _WEEK_FIGURES,
-                {
-                    "business": business.id,
-                    "previous": datetime.combine(monday - timedelta(days=7), time.min, zone),
-                    "monday": datetime.combine(monday, time.min, zone),
-                    "next": datetime.combine(monday + timedelta(days=7), time.min, zone),
-                },
-            ).fetchone()
+            bounds = {
+                "business": business.id,
+                "previous": datetime.combine(monday - timedelta(days=7), time.min, zone),
+                "monday": datetime.combine(monday, time.min, zone),
+                "next": datetime.combine(monday + timedelta(days=7), time.min, zone),
+            }
+            row: Any = connection.execute(_WEEK_FIGURES, bounds).fetchone()
+            returning: Any = connection.execute(_RETURNING_CUSTOMERS, bounds).fetchone()
         return WeekFigures(
             week_start=monday,
             bookings=row[0],
@@ -1102,6 +1115,7 @@ class OwnerService:
             cancelled=row[2],
             paid_online_minor=row[3],
             due_at_venue_minor=row[4],
+            returning_customers=returning[0],
         )
 
     def booking_by_reference(self, account: str, slug: str, reference: str) -> tuple[Business, OwnerBooking]:

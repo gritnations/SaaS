@@ -7,6 +7,7 @@ const FIELDS = {
   cancelled: "cancelled",
   paid_online_minor: "paidOnline",
   due_at_venue_minor: "dueAtVenue",
+  returning_customers: "returning",
 };
 
 /**
@@ -14,7 +15,7 @@ const FIELDS = {
  * so that a broken answer never appears as zeros.
  * @param {unknown} data The answer from the server.
  * @returns {{bookings: number, bookingsLastWeek: number, cancelled: number, paidOnline: number,
- *   dueAtVenue: number} | null} The figures, or null.
+ *   dueAtVenue: number, returning: number} | null} The figures, or null.
  */
 export function weekFigures(data) {
   const figures = {};
@@ -35,4 +36,14 @@ export function weekFigures(data) {
 export function comparison(now, before) {
   if (now === before) return "Same as last week";
   return `${Math.abs(now - before)} ${now > before ? "more" : "fewer"} than last week`;
+}
+
+/**
+ * Say how many of this week's customers have been before.
+ * @param {number} count Returning customers.
+ * @returns {string} The line for the card.
+ */
+export function returningLine(count) {
+  if (count === 0) return "No returning customers yet";
+  return `${count} returning ${count === 1 ? "customer" : "customers"}`;
 }

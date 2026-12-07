@@ -423,3 +423,51 @@ def test_week_figures_count_each_week_by_local_start(pair: Pair) -> None:
     assert (found.paid_online_minor, found.due_at_venue_minor) == (2000, 500)
     other = pair.owners.week_figures(pair.owner_b, pair.b, datetime(2026, 10, 28, 12, tzinfo=UTC))
     assert (other.bookings, other.bookings_last_week, other.cancelled, other.paid_online_minor) == (0, 0, 0, 0)
+
+
+def test_returning_customers_had_a_confirmed_appointment_before_this_week(pair: Pair) -> None:
+    """One person counts once, whatever the capitals; cancelled history and another business's do not count."""
+    rows = [
+        # (business, UTC start, status, email)
+        ("a", "2026-09-01 10:00", "confirmed", "Back@Example.com"),
+        ("a", "2026-10-26 10:00", "confirmed", "back@example.com"),  # returning
+        ("a", "2026-10-27 10:00", "confirmed", "BACK@example.com"),  # the same person again
+        ("a", "2026-10-28 10:00", "confirmed", "new@example.com"),  # twice this week only: not returning
+        ("a", "2026-10-29 10:00", "confirmed", "new@example.com"),
+        ("a", "2026-10-20 10:00", "cancelled", "dropped@example.com"),
+        ("a", "2026-10-30 10:00", "confirmed", "dropped@example.com"),  # earlier one was cancelled
+        ("b", "2026-10-20 11:00", "confirmed", "elsewhere@example.com"),
+        ("a", "2026-10-30 12:00", "confirmed", "elsewhere@example.com"),  # history is another business's
+        ("a", "2026-10-20 12:00", "confirmed", "gone@example.com"),
+        ("a", "2026-10-30 14:00", "cancelled", "gone@example.com"),  # this week's is cancelled
+    ]
+    with pair_database() as connection:
+        found: dict[str, Any] = {}
+        for name, slug in (("a", pair.a), ("b", pair.b)):
+            found[name] = connection.execute(
+                "SELECT b.id, s.id FROM businesses b JOIN services s ON s.business_id = b.id WHERE b.slug = %s",
+                (slug,),
+            ).fetchone()
+        for number, (name, start, status, email) in enumerate(rows):
+            starts_at = datetime.fromisoformat(start).replace(tzinfo=UTC)
+            ends_at = starts_at + timedelta(minutes=30)
+            cancelled = status == "cancelled"
+            connection.execute(
+                "INSERT INTO bookings (business_id, service_id, reference, status, starts_at, ends_at, "
+                "blocked_until, price_minor, customer_name, customer_email, payment_status, cancelled_at, "
+                "cancelled_by) VALUES (%s, %s, %s, %s, %s, %s, %s, 100, 'C', %s, 'at_venue', %s, %s)",
+                (
+                    *found[name],
+                    f"BACK{number:06d}",
+                    status,
+                    starts_at,
+                    ends_at,
+                    ends_at,
+                    email,
+                    starts_at if cancelled else None,
+                    "owner" if cancelled else None,
+                ),
+            )
+    now = datetime(2026, 10, 28, 12, tzinfo=UTC)
+    assert pair.owners.week_figures(pair.owner_a, pair.a, now).returning_customers == 1
+    assert pair.owners.week_figures(pair.owner_b, pair.b, now).returning_customers == 0

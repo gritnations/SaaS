@@ -7,6 +7,7 @@ the account does not manage answers 404, the same as one that does not exist.
 Routes:
     * ``GET /owner/me``: the businesses the account manages.
     * ``GET /owner/businesses/{business}/bookings``: bookings with customer details for a run of days.
+    * ``GET /owner/businesses/{business}/week-figures``: this week's totals against last week's.
     * ``GET /owner/businesses/{business}/bookings/{reference}``: one booking by reference.
     * ``POST /owner/businesses/{business}/bookings``: add a booking for a customer (phone or walk-in).
     * ``GET /owner/businesses/{business}/open-times``: the sessions the business may book a customer into.
@@ -708,6 +709,7 @@ class WeekFiguresOut(BaseModel):
         cancelled: Cancelled appointments this week.
         paid_online_minor: Paid online for this week's confirmed appointments, in minor units.
         due_at_venue_minor: To be paid at the venue for this week's confirmed appointments, in minor units.
+        returning_customers: This week's customers who also had a confirmed appointment before this week.
     """
 
     week_start: date
@@ -716,6 +718,7 @@ class WeekFiguresOut(BaseModel):
     cancelled: int
     paid_online_minor: int
     due_at_venue_minor: int
+    returning_customers: int
 
 
 class SearchOut(BaseModel):

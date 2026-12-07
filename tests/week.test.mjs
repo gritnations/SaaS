@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { comparison, weekFigures } from "../site/assets/week-model.js";
+import { comparison, returningLine, weekFigures } from "../site/assets/week-model.js";
 
 const answer = {
   week_start: "2026-12-07",
@@ -16,6 +16,7 @@ const answer = {
   cancelled: 1,
   paid_online_minor: 2400,
   due_at_venue_minor: 0,
+  returning_customers: 2,
 };
 
 test("the server's figures are read by name", () => {
@@ -25,6 +26,7 @@ test("the server's figures are read by name", () => {
     cancelled: 1,
     paidOnline: 2400,
     dueAtVenue: 0,
+    returning: 2,
   });
 });
 
@@ -42,4 +44,10 @@ test("the comparison with last week reads correctly", () => {
   assert.equal(comparison(1, 4), "3 fewer than last week");
   assert.equal(comparison(0, 0), "Same as last week");
   assert.equal(comparison(3, 0), "3 more than last week");
+});
+
+test("the returning customers line reads correctly", () => {
+  assert.equal(returningLine(0), "No returning customers yet");
+  assert.equal(returningLine(1), "1 returning customer");
+  assert.equal(returningLine(4), "4 returning customers");
 });
