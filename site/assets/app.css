@@ -649,6 +649,10 @@ body.app {
   border: 1px solid var(--line);
 }
 
+.stats .wide {
+  grid-column: 1 / -1;
+}
+
 .stats strong {
   font-size: 26px;
   font-weight: 700;
