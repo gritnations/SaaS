@@ -24,6 +24,7 @@ from booking.owner import (
     NewBusiness,
     OwnerBooking,
     OwnerServiceRecord,
+    PeriodFigures,
     PermissionDeniedError,
     ReminderChanges,
     ReminderPreview,
@@ -187,6 +188,30 @@ class FakeOwners:
         """
         self._record("memberships", account)
         return [Membership(slug="example", name="Example Advisory", role="owner", time_zone="Asia/Riyadh")]
+
+    def period_figures(self, account: str, slug: str, weeks: int) -> PeriodFigures:
+        """Return fixed figures.
+
+        Args:
+            account: The account.
+            slug: Business slug.
+            weeks: The period's length.
+
+        Returns:
+            The figures.
+        """
+        self._record("period_figures", account, slug, weeks)
+        return PeriodFigures(
+            weeks=weeks,
+            first_day=date(2026, 9, 21),
+            last_day=date(2026, 10, 18),
+            bookings=30,
+            bookings_previous=24,
+            cancelled=2,
+            paid_online_minor=9600,
+            due_at_venue_minor=4800,
+            returning_customers=11,
+        )
 
     def week_figures(self, account: str, slug: str) -> WeekFigures:
         """Return fixed figures.
@@ -596,6 +621,7 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
     ("get", "/owner/me", None),
     ("get", "/owner/businesses/example/bookings?start=2026-10-19", None),
     ("get", "/owner/businesses/example/week-figures", None),
+    ("get", "/owner/businesses/example/period-figures", None),
     ("get", "/owner/businesses/example/bookings/ZA2JBN2C5B", None),
     ("post", "/owner/businesses/example/bookings/search", {"query": "Sam"}),
     ("get", "/owner/businesses/example/services", None),
@@ -684,6 +710,35 @@ def test_week_figures_are_returned_as_numbers_only() -> None:
         "returning_customers": 3,
     }
     assert owners.calls == [("week_figures", (ACCOUNT, "example"))]
+
+
+@pytest.mark.parametrize(("query", "weeks"), [("", 4), ("?weeks=4", 4), ("?weeks=13", 13), ("?weeks=52", 52)])
+def test_period_figures_are_returned_as_numbers_only(query: str, weeks: int) -> None:
+    """The answer holds the period and its totals; four weeks is the default."""
+    owners = FakeOwners()
+    response = signed_in(owners).get(f"/owner/businesses/example/period-figures{query}", headers=GOOD)
+    assert response.status_code == 200
+    assert response.json() == {
+        "weeks": weeks,
+        "first_day": "2026-09-21",
+        "last_day": "2026-10-18",
+        "bookings": 30,
+        "bookings_previous": 24,
+        "cancelled": 2,
+        "paid_online_minor": 9600,
+        "due_at_venue_minor": 4800,
+        "returning_customers": 11,
+    }
+    assert owners.calls == [("period_figures", (ACCOUNT, "example", weeks))]
+
+
+@pytest.mark.parametrize("weeks", ["0", "1", "12", "53", "-4", "four", ""])
+def test_period_figures_refuse_other_lengths(weeks: str) -> None:
+    """Only the offered lengths reach the service."""
+    owners = FakeOwners()
+    response = signed_in(owners).get(f"/owner/businesses/example/period-figures?weeks={weeks}", headers=GOOD)
+    assert response.status_code == 422
+    assert owners.calls == []
 
 
 def test_bookings_show_customer_details_in_local_time() -> None:
