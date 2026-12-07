@@ -11,10 +11,13 @@ import {
   EARLY_CHOICES,
   NOTE_MAX,
   noteProblem,
+  previewFrom,
   reminderChanges,
   reminderForm,
   reminderRows,
+  sampleBody,
   saveProblem,
+  testOutcome,
 } from "../site/assets/reminder-model.js";
 
 const paid = { early_allowed: true, day_enabled: true, early_enabled: true, early_hours: 72, note: "Bring your card." };
@@ -103,4 +106,28 @@ test("the earlier reminder shows only once it was sent or failed", () => {
 test("a booking that is not confirmed, or an answer in the wrong shape, shows no reminder rows", () => {
   assert.deepEqual(reminderRows({ ...confirmed, status: "cancelled" }, shown), []);
   assert.deepEqual(reminderRows(null, shown), []);
+});
+
+test("sampleBody sends the note trimmed", () => {
+  assert.deepEqual(sampleBody("  Bring ID  "), { note: "Bring ID" });
+  assert.deepEqual(sampleBody(""), { note: "" });
+});
+
+test("previewFrom accepts only a good answer with a subject and body", () => {
+  assert.deepEqual(previewFrom(200, { subject: "S", html: "<p>x</p>" }), { subject: "S", html: "<p>x</p>" });
+  assert.equal(previewFrom(404, { subject: "S", html: "x" }), null);
+  assert.equal(previewFrom(200, { subject: "S" }), null);
+  assert.equal(previewFrom(200, null), null);
+});
+
+test("testOutcome words each answer and only a sent test is good news", () => {
+  const sent = testOutcome(200, { status: "sent", to: "me@example.com" });
+  assert.equal(sent.good, true);
+  assert.match(sent.text, /me@example\.com/);
+  assert.equal(testOutcome(200, { status: "skipped", to: "me@example.com" }).good, false);
+  assert.match(testOutcome(200, { status: "skipped", to: "x@example.com" }).text, /isn't switched on/);
+  assert.match(testOutcome(429, null).text, /several test emails/);
+  assert.equal(testOutcome(422, { detail: "No address." }).text, "No address.");
+  assert.match(testOutcome(200, { status: "failed", to: "x@example.com" }).text, /couldn't be sent/);
+  assert.match(testOutcome(500, null).text, /couldn't be sent/);
 });

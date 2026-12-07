@@ -82,6 +82,7 @@ from contracts import (
     WindowDays,
     from_row,
 )
+from mail import Message
 from payments.base import AccountPayments, CheckoutOrder, ProviderUnavailableError
 from postgres import Database
 
@@ -333,6 +334,32 @@ class BookingNotifier(Protocol):
         Args:
             booking_id: The booking's internal identifier.
             checkout_url: The checkout link. It is not stored, so it can only be sent now.
+        """
+        ...
+
+    def sample_reminder(self, business_id: str, to: str, note: str | None) -> Message | None:
+        """Build the reminder a customer would get, for a made-up booking, using the given note.
+
+        Args:
+            business_id: The business's internal identifier.
+            to: Where the message is addressed.
+            note: The note to show, or ``None``.
+
+        Returns:
+            The message, or ``None`` when the business is gone.
+        """
+        ...
+
+    def send_reminder_test(self, business_id: str, to: str, note: str | None) -> str:
+        """Send the sample reminder to one address and record it.
+
+        Args:
+            business_id: The business's internal identifier.
+            to: The address to send to.
+            note: The note to show, or ``None``.
+
+        Returns:
+            ``sent``, ``skipped``, ``failed`` or ``dropped``.
         """
         ...
 

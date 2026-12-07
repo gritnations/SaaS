@@ -31,6 +31,7 @@ from booking.service import (
     PaymentUnavailableError,
     SlotTakenError,
 )
+from mail import Message
 from payments.base import (
     AccountEvent,
     BookingPaymentEvent,
@@ -201,6 +202,32 @@ class RecordingNotifier:
             checkout_url: The checkout link.
         """
         self.events.append(("payment_link", booking_id, checkout_url))
+
+    def sample_reminder(self, business_id: str, to: str, note: str | None) -> Message | None:
+        """Build nothing: these tests never preview a reminder.
+
+        Args:
+            business_id: The business.
+            to: The address.
+            note: The note.
+
+        Returns:
+            ``None``.
+        """
+        return None
+
+    def send_reminder_test(self, business_id: str, to: str, note: str | None) -> str:
+        """Send nothing: these tests never send a test reminder.
+
+        Args:
+            business_id: The business.
+            to: The address.
+            note: The note.
+
+        Returns:
+            ``skipped``.
+        """
+        return "skipped"
 
     def late_payment(self, booking_id: str, refunded: bool) -> None:
         """Record a late payment email, with whether it was refunded in the code's place.

@@ -2,11 +2,23 @@
 // screen. All text reaches the page through textContent.
 
 import { notice, owner, startOwnerPage } from "./owner.js";
-import { EARLY_CHOICES, NOTE_MAX, noteProblem, reminderChanges, reminderForm, saveProblem } from "./reminder-model.js";
+import {
+  EARLY_CHOICES,
+  NOTE_MAX,
+  noteProblem,
+  previewFrom,
+  reminderChanges,
+  reminderForm,
+  sampleBody,
+  saveProblem,
+  testOutcome,
+} from "./reminder-model.js";
 
 const input = (id) => document.getElementById(id);
 let slug = "";
 let reminderPlan = false;
+let queued = 0;
+let previewCount = 0;
 
 /**
  * Read a box as a number. An empty box is not a number: Number("") would give 0.
@@ -124,6 +136,42 @@ function countNote() {
 }
 
 /**
+ * Show the sample reminder for the note as typed. A note the server would refuse is not sent; the frame keeps the
+ * last good sample. Answers that arrive out of order are dropped.
+ */
+async function showPreview() {
+  const note = input("r-note").value;
+  if (noteProblem(note)) return;
+  const mine = ++previewCount;
+  const result = await owner(`/businesses/${slug}/reminders/preview`, { method: "POST", body: sampleBody(note) });
+  if (mine !== previewCount) return;
+  const shown = previewFrom(result.status, result.data);
+  if (!shown) return;
+  input("r-subject").textContent = shown.subject;
+  input("r-preview").srcdoc = shown.html;
+}
+
+/** Show the sample again shortly after the owner stops typing. */
+function queuePreview() {
+  const mine = ++queued;
+  setTimeout(() => {
+    if (mine === queued) showPreview();
+  }, 500);
+}
+
+/** Send the sample reminder to the owner's own sign-in address. */
+async function sendTest() {
+  const note = input("r-note").value;
+  const problem = noteProblem(note);
+  if (problem) return notice("test-msg", problem);
+  input("send-test").disabled = true;
+  const result = await owner(`/businesses/${slug}/reminders/test`, { method: "POST", body: sampleBody(note) });
+  input("send-test").disabled = false;
+  const outcome = testOutcome(result.status, result.data);
+  notice("test-msg", outcome.text, outcome.good);
+}
+
+/**
  * Save the reminder settings. Only reminder fields are sent.
  * @param {SubmitEvent} event The submit event.
  */
@@ -168,6 +216,9 @@ async function loadReminders() {
   }
   fillReminders(form);
   input("r-note").addEventListener("input", countNote);
+  input("r-note").addEventListener("input", queuePreview);
+  input("send-test").addEventListener("click", sendTest);
+  showPreview();
   input("reminders-form").addEventListener("submit", saveReminders);
 }
 

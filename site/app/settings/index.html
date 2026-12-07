@@ -95,6 +95,23 @@
           </label>
         </section>
 
+        <section class="panel" aria-labelledby="preview-h">
+          <h2 id="preview-h">What customers get</h2>
+          <p class="small muted">
+            A sample reminder for a made-up booking, with the note as typed above. Nothing is sent to a customer.
+          </p>
+          <p class="small"><strong>Subject:</strong> <span id="r-subject"></span></p>
+          <iframe
+            id="r-preview"
+            class="email-preview"
+            title="Sample reminder email"
+            sandbox=""
+            referrerpolicy="no-referrer"
+          ></iframe>
+          <button class="btn ghost" type="button" id="send-test">Send a test to my sign-in email</button>
+          <p class="notice" id="test-msg" role="status" hidden></p>
+        </section>
+
         <p class="notice" id="reminders-msg" role="status" hidden></p>
         <button class="btn" type="submit" id="save-reminders">Save reminders</button>
       </form>
