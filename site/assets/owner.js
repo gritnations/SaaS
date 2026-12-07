@@ -18,6 +18,7 @@ const MENU = [
   ["hours", "Opening hours", "/app/hours/"],
   ["payments", "Payments", "/app/payments/"],
   ["look", "Page design", "/app/look/"],
+  ["insights", "Insights", "/app/insights/"],
   ["team", "Team", "/app/team/"],
   ["settings", "Settings", "/app/settings/"],
 ];
@@ -26,14 +27,14 @@ const MENU = [
 const MENU_GROUPS = [
   { title: "", keys: ["today", "bookings"] },
   { title: "Your business", keys: ["services", "hours", "look", "payments"] },
-  { title: "Manage", keys: ["team", "settings"] },
+  { title: "Manage", keys: ["insights", "team", "settings"] },
 ];
 
 /** The shorter phone menu. The last tab, More, opens a page listing the screens that do not fit. */
 const PHONE_MENU = ["today", "bookings", "services", "settings"];
 
 /** The pages the More tab stands for: it shows as current on each of them. */
-const MORE_PAGES = ["more", "hours", "payments", "look", "team", "plan", "account"];
+const MORE_PAGES = ["more", "hours", "payments", "look", "insights", "team", "plan", "account"];
 
 let session = null;
 
