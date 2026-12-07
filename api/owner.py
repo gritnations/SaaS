@@ -594,6 +594,10 @@ class OwnerBookingOut(BaseModel):
         cancelled_by_name: The owner or staff member who cancelled it, or ``None``.
         hold_expires_at: While it waits for its payment, when the unpaid hold runs out, ISO 8601; else ``None``.
         payment_link_by: The owner or staff member who sent the customer a payment link, or ``None``.
+        reminder_sent_at: When the 24-hour reminder was sent, ISO 8601, or ``None`` when it has not been.
+        reminder_failed: The 24-hour reminder could not be sent and will not be tried again.
+        reminder_early_sent_at: When the earlier reminder was sent, ISO 8601, or ``None``.
+        reminder_early_failed: The earlier reminder could not be sent and will not be tried again.
     """
 
     reference: str
@@ -616,6 +620,10 @@ class OwnerBookingOut(BaseModel):
     cancelled_by_name: str | None = None
     hold_expires_at: str | None = None
     payment_link_by: str | None = None
+    reminder_sent_at: str | None = None
+    reminder_failed: bool = False
+    reminder_early_sent_at: str | None = None
+    reminder_early_failed: bool = False
 
 
 class BookingsOut(BaseModel):
@@ -1204,6 +1212,12 @@ def _booking_out(business: Business, booking: OwnerBooking) -> OwnerBookingOut:
         cancelled_by_name=booking.cancelled_by_name,
         hold_expires_at=booking.hold_expires_at.astimezone(zone).isoformat() if booking.hold_expires_at else None,
         payment_link_by=booking.payment_link_by,
+        reminder_sent_at=booking.reminder_sent_at.astimezone(zone).isoformat() if booking.reminder_sent_at else None,
+        reminder_failed=booking.reminder_failed,
+        reminder_early_sent_at=(
+            booking.reminder_early_sent_at.astimezone(zone).isoformat() if booking.reminder_early_sent_at else None
+        ),
+        reminder_early_failed=booking.reminder_early_failed,
     )
 
 

@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 from booking.availability import normalize_break, time_to_minutes
 from booking.links import CustomerLinks
 from booking.refunds import refund_paid_booking
+from booking.reminders import MAX_ATTEMPTS
 from booking.search import read_query
 from booking.service import (
     PAID_PLANS,
@@ -344,6 +345,11 @@ class OwnerBooking(BaseModel):
         cancelled_by_name: The name of the owner or staff member who cancelled it, or ``None``.
         hold_expires_at: When an unpaid hold runs out, while the booking waits for its payment; else ``None``.
         payment_link_by: The name of the owner or staff member who sent the customer a payment link, or ``None``.
+        reminder_sent_at: When the email provider accepted the 24-hour reminder for the booking's current time, or
+            ``None`` when it has not been sent.
+        reminder_failed: The 24-hour reminder could not be sent, and will not be tried again.
+        reminder_early_sent_at: The same for the earlier reminder.
+        reminder_early_failed: The same for the earlier reminder.
     """
 
     model_config = STRICT
@@ -365,6 +371,10 @@ class OwnerBooking(BaseModel):
     cancelled_by_name: Annotated[str, StringConstraints(max_length=120)] | None = None
     hold_expires_at: AwareDatetime | None = None
     payment_link_by: Annotated[str, StringConstraints(max_length=100)] | None = None
+    reminder_sent_at: AwareDatetime | None = None
+    reminder_failed: bool = False
+    reminder_early_sent_at: AwareDatetime | None = None
+    reminder_early_failed: bool = False
 
 
 class OwnerServiceRecord(BaseModel):
@@ -564,8 +574,15 @@ _BOOKING_COLUMNS = (
     "(b.cancelled_by_name || CASE WHEN b.cancelled_by_user IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "
     "business_members m WHERE m.user_id = b.cancelled_by_user AND m.business_id = b.business_id) "
     "THEN ' (removed)' ELSE '' END), "
-    "CASE WHEN b.status = 'pending_payment' THEN b.hold_expires_at END, b.payment_link_by_name"
+    "CASE WHEN b.status = 'pending_payment' THEN b.hold_expires_at END, b.payment_link_by_name, "
+    "CASE WHEN b.reminder_starts_at = b.starts_at THEN b.reminder_sent_at END, "
+    f"(b.reminder_attempts >= {MAX_ATTEMPTS} AND b.reminder_starts_at IS DISTINCT FROM b.starts_at), "
+    "CASE WHEN b.reminder_early_starts_at = b.starts_at THEN b.reminder_early_sent_at END, "
+    f"(b.reminder_early_attempts >= {MAX_ATTEMPTS} AND b.reminder_early_starts_at IS DISTINCT FROM b.starts_at)"
 )
+"""The columns of an owner's booking, in the order of :class:`OwnerBooking`. A reminder counts as sent only for
+the booking's current start, because a move leaves the old send time behind. It counts as failed after
+:data:`booking.reminders.MAX_ATTEMPTS` tries, once the claim has been released."""
 _SERVICE_COLUMNS = "slug, name, duration_minutes, price_minor, active, sort_order"
 _LISTED = (
     "NOT (b.status = 'expired' AND b.payment_status <> 'paid') "
