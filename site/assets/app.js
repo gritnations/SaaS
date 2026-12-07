@@ -6,7 +6,7 @@ import { addDays, clock, dateParts, el, fill, money, today } from "./gn.js";
 import { bookingChip, bookingLink, notice, owner, publicBusiness, startOwnerPage } from "./owner.js";
 import { hoursDone, servicesDone } from "./setup-model.js";
 import { saveSetup } from "./setup-save.js";
-import { comparison, weekFigures } from "./week-model.js";
+import { comparison, returningLine, weekFigures } from "./week-model.js";
 
 const input = (id) => document.getElementById(id);
 let tab = "upcoming";
@@ -213,6 +213,7 @@ async function loadWeek() {
   }
   input("st-count").textContent = String(week.bookings);
   input("st-compare").textContent = comparison(week.bookings, week.bookingsLastWeek);
+  input("st-returning").textContent = returningLine(week.returning);
   input("st-paid").textContent = total(week.paidOnline);
   input("st-venue").textContent = `${total(week.dueAtVenue)} due at the venue`;
   input("st-cancelled").textContent = String(week.cancelled);
