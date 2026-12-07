@@ -9,6 +9,8 @@ import { test } from "node:test";
 
 import {
   EARLY_CHOICES,
+  HEADING_MAX,
+  INTRO_MAX,
   NOTE_MAX,
   noteProblem,
   previewFrom,
@@ -18,12 +20,17 @@ import {
   sampleBody,
   saveProblem,
   testOutcome,
+  wordingProblem,
 } from "../site/assets/reminder-model.js";
 
 const paid = { early_allowed: true, day_enabled: true, early_enabled: true, early_hours: 72, note: "Bring your card." };
 
 test("the server's settings become the form's values", () => {
-  assert.deepEqual(reminderForm(paid), { allowed: true, day: true, early: true, hours: 72, note: "Bring your card." });
+  const words = { note: "Bring your card.", heading: "", intro: "" };
+  assert.deepEqual(reminderForm(paid), { allowed: true, day: true, early: true, hours: 72, ...words });
+  const own = reminderForm({ ...paid, heading: "Your visit", intro: "see you tomorrow" });
+  assert.deepEqual([own.heading, own.intro], ["Your visit", "see you tomorrow"]);
+  assert.equal(reminderForm({ ...paid, heading: null }).heading, "");
   assert.equal(reminderForm({ ...paid, note: null }).note, "");
 });
 
@@ -43,16 +50,21 @@ test("an answer in the wrong shape gives no form", () => {
     assert.equal(reminderForm(bad), null);
   }
   assert.equal(reminderForm({ ...paid, note: 5 }), null);
+  assert.equal(reminderForm({ ...paid, heading: 5 }), null);
+  assert.equal(reminderForm({ ...paid, intro: [] }), null);
 });
 
 test("the earlier reminder is sent only when the plan includes it", () => {
-  const form = { allowed: true, day: false, early: true, hours: 168, note: "  Hi  " };
-  assert.deepEqual(reminderChanges(form), { day_enabled: false, note: "Hi", early_enabled: true, early_hours: 168 });
-  assert.deepEqual(reminderChanges({ ...form, allowed: false }), { day_enabled: false, note: "Hi" });
+  const form = { allowed: true, day: false, early: true, hours: 168, note: "  Hi  ", heading: " Visit ", intro: "" };
+  const words = { day_enabled: false, note: "Hi", heading: "Visit", intro: "" };
+  assert.deepEqual(reminderChanges(form), { ...words, early_enabled: true, early_hours: 168 });
+  assert.deepEqual(reminderChanges({ ...form, allowed: false }), words);
 });
 
 test("an empty note is sent as empty, which clears it", () => {
-  assert.equal(reminderChanges({ allowed: false, day: true, early: false, hours: 48, note: "   " }).note, "");
+  const form = { allowed: false, day: true, early: false, hours: 48, note: "   ", heading: " ", intro: "" };
+  assert.equal(reminderChanges(form).note, "");
+  assert.equal(reminderChanges(form).heading, "");
 });
 
 test("a note is checked for length, line breaks and addresses", () => {
@@ -66,7 +78,18 @@ test("a note is checked for length, line breaks and addresses", () => {
   }
 });
 
+test("the heading and opening message are checked like the note, each with its own limit", () => {
+  const fine = { heading: "h".repeat(HEADING_MAX), intro: "i".repeat(INTRO_MAX), note: "" };
+  assert.equal(wordingProblem(fine), "");
+  assert.match(wordingProblem({ ...fine, heading: `${fine.heading}h` }), /heading/);
+  assert.match(wordingProblem({ ...fine, intro: `${fine.intro}i` }), /opening message/);
+  assert.match(wordingProblem({ ...fine, intro: "visit example.com" }), /opening message/);
+  assert.match(wordingProblem({ ...fine, note: "www.example" }), /note/);
+});
+
 test("save failures get words the owner can act on", () => {
+  assert.match(saveProblem(422, { problems: [{ field: "heading" }] }), /heading/);
+  assert.match(saveProblem(422, { problems: [{ field: "intro" }] }), /opening message/);
   assert.match(saveProblem(422, { detail: "The request is not valid.", problems: [{ field: "note" }] }), /note/);
   assert.match(
     saveProblem(422, { detail: "The request is not valid.", problems: [{ field: "early_hours" }] }),
@@ -108,9 +131,13 @@ test("a booking that is not confirmed, or an answer in the wrong shape, shows no
   assert.deepEqual(reminderRows(null, shown), []);
 });
 
-test("sampleBody sends the note trimmed", () => {
-  assert.deepEqual(sampleBody("  Bring ID  "), { note: "Bring ID" });
-  assert.deepEqual(sampleBody(""), { note: "" });
+test("sampleBody sends the words trimmed", () => {
+  assert.deepEqual(sampleBody("  Bring ID  ", " Visit ", " see you "), {
+    note: "Bring ID",
+    heading: "Visit",
+    intro: "see you",
+  });
+  assert.deepEqual(sampleBody(""), { note: "", heading: "", intro: "" });
 });
 
 test("previewFrom accepts only a good answer with a subject and body", () => {

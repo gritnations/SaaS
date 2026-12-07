@@ -4,17 +4,24 @@
 import { notice, owner, startOwnerPage } from "./owner.js";
 import {
   EARLY_CHOICES,
+  HEADING_MAX,
+  INTRO_MAX,
   NOTE_MAX,
-  noteProblem,
   previewFrom,
   reminderChanges,
   reminderForm,
   sampleBody,
   saveProblem,
   testOutcome,
+  wordingProblem,
 } from "./reminder-model.js";
 
 const input = (id) => document.getElementById(id);
+const WORDING_BOXES = [
+  ["r-heading", HEADING_MAX],
+  ["r-intro", INTRO_MAX],
+  ["r-note", NOTE_MAX],
+];
 let slug = "";
 let reminderPlan = false;
 let queued = 0;
@@ -117,33 +124,45 @@ async function start() {
 
 /**
  * Show the reminder settings. Without the paid plans, the earlier reminder is shown off and can't be changed.
- * @param {{allowed: boolean, day: boolean, early: boolean, hours: number, note: string}} form The form values.
+ * @param {{allowed: boolean, day: boolean, early: boolean, hours: number, note: string, heading: string,
+ *   intro: string}} form The form values.
  */
 function fillReminders(form) {
   reminderPlan = form.allowed;
   input("r-day").checked = form.day;
   input("r-early").checked = form.early;
   input("r-hours").value = String(form.hours);
+  input("r-heading").value = form.heading;
+  input("r-intro").value = form.intro;
   input("r-note").value = form.note;
   for (const id of ["r-early", "r-hours"]) input(id).disabled = !form.allowed;
   input("r-upgrade").hidden = form.allowed;
-  countNote();
+  countWords();
 }
 
-/** Show how many characters the note has. */
-function countNote() {
-  input("r-note-count").textContent = `${input("r-note").value.length} / ${NOTE_MAX}`;
+/** Show how many characters each wording box has. */
+function countWords() {
+  for (const [id, max] of WORDING_BOXES) input(`${id}-count`).textContent = `${input(id).value.length} / ${max}`;
 }
 
 /**
- * Show the sample reminder for the note as typed. A note the server would refuse is not sent; the frame keeps the
+ * Read the wording boxes.
+ * @returns {{heading: string, intro: string, note: string}} The words as typed.
+ */
+function typedWords() {
+  return { heading: input("r-heading").value, intro: input("r-intro").value, note: input("r-note").value };
+}
+
+/**
+ * Show the sample reminder for the words as typed. Words the server would refuse are not sent; the frame keeps the
  * last good sample. Answers that arrive out of order are dropped.
  */
 async function showPreview() {
-  const note = input("r-note").value;
-  if (noteProblem(note)) return;
+  const words = typedWords();
+  if (wordingProblem(words)) return;
   const mine = ++previewCount;
-  const result = await owner(`/businesses/${slug}/reminders/preview`, { method: "POST", body: sampleBody(note) });
+  const body = sampleBody(words.note, words.heading, words.intro);
+  const result = await owner(`/businesses/${slug}/reminders/preview`, { method: "POST", body });
   if (mine !== previewCount) return;
   const shown = previewFrom(result.status, result.data);
   if (!shown) return;
@@ -161,11 +180,12 @@ function queuePreview() {
 
 /** Send the sample reminder to the owner's own sign-in address. */
 async function sendTest() {
-  const note = input("r-note").value;
-  const problem = noteProblem(note);
+  const words = typedWords();
+  const problem = wordingProblem(words);
   if (problem) return notice("test-msg", problem);
   input("send-test").disabled = true;
-  const result = await owner(`/businesses/${slug}/reminders/test`, { method: "POST", body: sampleBody(note) });
+  const body = sampleBody(words.note, words.heading, words.intro);
+  const result = await owner(`/businesses/${slug}/reminders/test`, { method: "POST", body });
   input("send-test").disabled = false;
   const outcome = testOutcome(result.status, result.data);
   notice("test-msg", outcome.text, outcome.good);
@@ -182,9 +202,9 @@ async function saveReminders(event) {
     day: input("r-day").checked,
     early: input("r-early").checked,
     hours: Number(input("r-hours").value),
-    note: input("r-note").value,
+    ...typedWords(),
   };
-  const problem = noteProblem(form.note);
+  const problem = wordingProblem(form);
   if (problem) return notice("reminders-msg", problem);
   input("save-reminders").disabled = true;
   const result = await owner(`/businesses/${slug}/reminders`, { method: "PATCH", body: reminderChanges(form) });
@@ -215,8 +235,10 @@ async function loadReminders() {
     return;
   }
   fillReminders(form);
-  input("r-note").addEventListener("input", countNote);
-  input("r-note").addEventListener("input", queuePreview);
+  for (const [id] of WORDING_BOXES) {
+    input(id).addEventListener("input", countWords);
+    input(id).addEventListener("input", queuePreview);
+  }
   input("send-test").addEventListener("click", sendTest);
   showPreview();
   input("reminders-form").addEventListener("submit", saveReminders);

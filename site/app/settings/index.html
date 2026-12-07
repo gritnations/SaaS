@@ -92,13 +92,38 @@
 
         <section class="panel" aria-labelledby="preview-h">
           <h2 id="preview-h">What customers get</h2>
+          <label class="field" for="r-heading"
+            >Heading (optional)
+            <input
+              id="r-heading"
+              type="text"
+              maxlength="60"
+              autocomplete="off"
+              placeholder="See you soon"
+              aria-describedby="r-heading-count"
+            />
+            <span class="small muted" id="r-heading-count" aria-live="polite">0 / 60</span>
+          </label>
+          <label class="field" for="r-intro"
+            >Opening message, after “Hello (customer’s name),” (optional)
+            <input
+              id="r-intro"
+              type="text"
+              maxlength="200"
+              autocomplete="off"
+              placeholder="this is a reminder of your booking with us"
+              aria-describedby="r-intro-count"
+            />
+            <span class="small muted" id="r-intro-count" aria-live="polite">0 / 200</span>
+          </label>
           <label class="field" for="r-note"
             >A note added to every reminder (optional)
             <input id="r-note" type="text" maxlength="200" autocomplete="off" aria-describedby="r-note-count" />
             <span class="small muted" id="r-note-count" aria-live="polite">0 / 200</span>
           </label>
           <p class="small muted">
-            A sample reminder for a made-up booking, with your note as typed. Nothing is sent to a customer.
+            Leave a box empty to use the standard wording. Below is a sample reminder for a made-up booking. Nothing is
+            sent to a customer.
           </p>
           <p class="small"><strong>Subject:</strong> <span id="r-subject"></span></p>
           <iframe

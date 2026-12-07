@@ -11,23 +11,31 @@ export const EARLY_CHOICES = [
 /** The longest note the server accepts. */
 export const NOTE_MAX = 200;
 
-// The same kinds of address the server refuses in a note: a scheme, "www." or a name ending in a common domain.
+/** The longest heading the server accepts. */
+export const HEADING_MAX = 60;
+
+/** The longest opening message the server accepts. */
+export const INTRO_MAX = 200;
+
+// The same kinds of address the server refuses in reminder wording: a scheme, "www." or a name ending in a common domain.
 const LINK =
   /:\/\/|\bwww\.|\b[a-z0-9-]+\.(?:com|co|uk|net|org|io|app|link|ly|me|info|biz|sa|ae|eg|xyz|shop|site|online)\b/i;
 
 /**
  * Turn the server's reminder settings into what the form shows.
  * @param {object} settings The answer from GET /reminders.
- * @returns {{allowed: boolean, day: boolean, early: boolean, hours: number, note: string} | null} The form values,
- *   or null when the answer is not in the expected shape.
+ * @returns {{allowed: boolean, day: boolean, early: boolean, hours: number, note: string, heading: string,
+ *   intro: string} | null} The form values, or null when the answer is not in the expected shape.
  */
 export function reminderForm(settings) {
   if (!settings || typeof settings !== "object") return null;
   const { early_allowed: allowed, day_enabled: day, early_enabled: early, early_hours: hours, note } = settings;
+  const { heading = null, intro = null } = settings;
   if (typeof allowed !== "boolean" || typeof day !== "boolean" || typeof early !== "boolean") return null;
   if (!EARLY_CHOICES.some((choice) => choice.hours === hours)) return null;
-  if (note !== null && typeof note !== "string") return null;
-  return { allowed, day, early: allowed && early, hours, note: note || "" };
+  if ([note, heading, intro].some((text) => text !== null && typeof text !== "string")) return null;
+  const words = { note: note || "", heading: heading || "", intro: intro || "" };
+  return { allowed, day, early: allowed && early, hours, ...words };
 }
 
 /**
@@ -36,21 +44,45 @@ export function reminderForm(settings) {
  * @returns {string} A message for the owner, or "" when the note is fine.
  */
 export function noteProblem(note) {
-  const text = note.trim();
-  if (text.length > NOTE_MAX) return `Keep the note to ${NOTE_MAX} characters.`;
-  if (/[\r\n]/.test(text)) return "Keep the note to one line.";
-  if (LINK.test(text)) return "The note can't include a web or email address.";
+  return textProblem(note, "note", NOTE_MAX);
+}
+
+/**
+ * Check the heading, opening message and note, in the order they appear in the email.
+ * @param {{heading?: string, intro?: string, note: string}} words The words as typed.
+ * @returns {string} The first problem, or "" when all are fine.
+ */
+export function wordingProblem({ heading = "", intro = "", note }) {
+  return (
+    textProblem(heading, "heading", HEADING_MAX) ||
+    textProblem(intro, "opening message", INTRO_MAX) ||
+    noteProblem(note)
+  );
+}
+
+/**
+ * Check one piece of reminder wording.
+ * @param {string} value The words as typed.
+ * @param {string} name What the owner calls the box.
+ * @param {number} max The longest allowed.
+ * @returns {string} A message for the owner, or "" when it is fine.
+ */
+function textProblem(value, name, max) {
+  const text = value.trim();
+  if (text.length > max) return `Keep the ${name} to ${max} characters.`;
+  if (/[\r\n]/.test(text)) return `Keep the ${name} to one line.`;
+  if (LINK.test(text)) return `The ${name} can't include a web or email address.`;
   return "";
 }
 
 /**
  * Build the changes to send. The earlier reminder is sent only when the plan includes it, because the server refuses
- * it otherwise. An empty note clears it.
+ * it otherwise. An empty note clears it; an empty heading or message restores the standard wording.
  * @param {{allowed: boolean, day: boolean, early: boolean, hours: number, note: string}} form The form values.
  * @returns {object} The PATCH body.
  */
 export function reminderChanges(form) {
-  const body = { day_enabled: form.day, note: form.note.trim() };
+  const body = { day_enabled: form.day, ...sampleBody(form.note, form.heading, form.intro) };
   if (form.allowed) {
     body.early_enabled = form.early;
     body.early_hours = form.hours;
@@ -66,8 +98,10 @@ export function reminderChanges(form) {
  */
 export function saveProblem(status, data) {
   if (status === 422 && data && Array.isArray(data.problems)) {
-    if (data.problems.some((problem) => problem && problem.field === "note")) {
-      return "The note couldn't be saved. Use one line of plain text with no web or email address.";
+    const names = { heading: "heading", intro: "opening message", note: "note" };
+    const refused = data.problems.find((problem) => problem && Object.hasOwn(names, problem.field));
+    if (refused) {
+      return `The ${names[refused.field]} couldn't be saved. Use one line of plain text with no web or email address.`;
     }
     return "Check your reminder choices and try again.";
   }
@@ -93,12 +127,14 @@ export function reminderRows(booking, format) {
 }
 
 /**
- * Build the body for the sample reminder and the test email: the note as typed, whether or not it is saved.
+ * Build the body for the sample reminder and the test email: the words as typed, whether or not they are saved.
  * @param {string} note The note as typed.
- * @returns {{note: string}} The POST body.
+ * @param {string} [heading] The heading as typed.
+ * @param {string} [intro] The opening message as typed.
+ * @returns {{note: string, heading: string, intro: string}} The POST body.
  */
-export function sampleBody(note) {
-  return { note: note.trim() };
+export function sampleBody(note, heading = "", intro = "") {
+  return { note: note.trim(), heading: heading.trim(), intro: intro.trim() };
 }
 
 /**
