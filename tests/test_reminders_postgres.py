@@ -25,6 +25,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+import psycopg
 import pytest
 from test_app_api_role_postgres import LimitedDatabase
 from test_manage_postgres import URL_ENV, RecordingMailer, World, book, world  # noqa: F401
@@ -542,6 +543,16 @@ def test_the_note_is_in_the_reminder_as_text(shop: Shop) -> None:
     message = next(m for m in shop.mailer.sent if m.to in shop.emails)
     assert "Note from Test & Co" in message.text and "Bring <your> ID" in message.text
     assert "Bring &lt;your&gt; ID" in message.html
+
+
+@pytest.mark.parametrize(("column", "limit"), [("reminder_heading", 60), ("reminder_intro", 200)])
+def test_reminder_wording_columns_are_optional_and_limited(shop: Shop, column: str, limit: int) -> None:
+    """The database takes no wording or wording up to the limit, and refuses empty or longer text."""
+    set_business(shop, **{column: "x" * limit})
+    set_business(shop, **{column: None})
+    for refused in ("", "x" * (limit + 1)):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            set_business(shop, **{column: refused})
 
 
 def test_a_real_move_resets_the_earlier_reminder_attempts(world: World) -> None:  # noqa: F811
