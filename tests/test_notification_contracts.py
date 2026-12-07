@@ -325,6 +325,19 @@ def test_the_sample_reminder_falls_back_when_the_business_has_no_service() -> No
     assert message is not None and "Your service" in message.text and "Note from" not in message.text
 
 
+def test_the_sample_reminder_uses_the_owners_heading_and_message_as_text() -> None:
+    """Owner wording replaces the standard heading and opening, keeps the greeting and is never read as markup."""
+    notifier = Notifier(OneRowDatabase(SAMPLE_ROW), mailer=None, site_url=None)  # type: ignore[arg-type]
+    standard = notifier.sample_reminder("business-id", "me@example.com", None)
+    own = notifier.sample_reminder("business-id", "me@example.com", None, "Your <visit>", "bring <ID>")
+    assert standard is not None and own is not None
+    assert "See you soon" in standard.text
+    assert "Hello Alex Sample, this is a reminder of your booking with Test & Co." in standard.text
+    assert "Hello Alex Sample, bring <ID>." in own.text and "See you soon" not in own.text
+    assert "Your &lt;visit&gt;" in own.html and "bring &lt;ID&gt;." in own.html
+    assert "<visit>" not in own.html and own.subject == standard.subject
+
+
 def test_a_gone_business_has_no_sample() -> None:
     """No business, no message; the test send reports it as dropped and sends nothing."""
     mailer = FakeMailer()

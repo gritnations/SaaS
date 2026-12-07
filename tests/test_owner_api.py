@@ -284,21 +284,33 @@ class FakeOwners:
         self._record("update_reminder_settings", account, slug, changes)
         return REMINDERS
 
-    def preview_reminder(self, account: str, slug: str, note: str | None) -> ReminderPreview:
+    def preview_reminder(
+        self, account: str, slug: str, note: str | None, heading: str | None = None, intro: str | None = None
+    ) -> ReminderPreview:
         """Return a sample reminder that shows the note.
 
         Args:
             account: The account.
             slug: Business slug.
             note: The note as typed.
+            heading: The heading as typed.
+            intro: The opening message as typed.
 
         Returns:
             The sample.
         """
-        self._record("preview_reminder", account, slug, note)
+        self._record("preview_reminder", account, slug, note, heading, intro)
         return ReminderPreview(subject="Reminder: Intro", html=f"<p>{note or 'no note'}</p>")
 
-    def send_reminder_test(self, account: str, slug: str, to: str, note: str | None) -> str:
+    def send_reminder_test(
+        self,
+        account: str,
+        slug: str,
+        to: str,
+        note: str | None,
+        heading: str | None = None,
+        intro: str | None = None,
+    ) -> str:
         """Pretend to send a test reminder.
 
         Args:
@@ -306,11 +318,13 @@ class FakeOwners:
             slug: Business slug.
             to: The address.
             note: The note as typed.
+            heading: The heading as typed.
+            intro: The opening message as typed.
 
         Returns:
             ``sent``.
         """
-        self._record("send_reminder_test", account, slug, to, note)
+        self._record("send_reminder_test", account, slug, to, note, heading, intro)
         return "sent"
 
     def services(self, account: str, slug: str) -> list[OwnerServiceRecord]:
@@ -890,6 +904,8 @@ def test_reminder_settings_are_read() -> None:
         "early_enabled": True,
         "early_hours": 72,
         "note": None,
+        "heading": None,
+        "intro": None,
     }
 
 
@@ -901,6 +917,11 @@ def test_reminder_settings_are_read() -> None:
         ({"note": "  Please arrive 5 minutes early.  "}, {"note": "Please arrive 5 minutes early."}),
         ({"note": ""}, {"note": None}),
         ({"note": None}, {"note": None}),
+        (
+            {"heading": "  Your visit  ", "intro": " see you tomorrow "},
+            {"heading": "Your visit", "intro": "see you tomorrow"},
+        ),
+        ({"heading": "", "intro": None}, {"heading": None, "intro": None}),
     ],
 )
 def test_only_the_reminder_fields_sent_are_changed(body: dict[str, Any], sent: dict[str, Any]) -> None:
@@ -923,6 +944,10 @@ def test_only_the_reminder_fields_sent_are_changed(body: dict[str, Any], sent: d
         {"note": "x" * 201},
         {"note": "Book again at https://example.com"},
         {"note": "line one\nline two"},
+        {"heading": "x" * 61},
+        {"heading": "Visit www.example.com"},
+        {"intro": "x" * 201},
+        {"intro": "line one\nline two"},
         {"early_allowed": True},
     ],
 )
@@ -959,6 +984,17 @@ def test_the_test_reminder_goes_to_the_signed_in_address_only() -> None:
     refused = signed_in(owners).post(f"{REMINDER_PATH}/test", headers=GOOD, json={"to": "other@example.com"})
     assert refused.status_code == 422
     assert len(owners.calls) == 1
+
+
+@pytest.mark.parametrize("path", ["preview", "test"])
+def test_the_sample_takes_the_typed_heading_and_message(path: str) -> None:
+    """Preview and test pass the cleaned wording on, and refuse what the settings would refuse."""
+    owners = FakeOwners()
+    body = {"heading": "  Your visit  ", "intro": "see you tomorrow"}
+    assert signed_in(owners).post(f"{REMINDER_PATH}/{path}", headers=GOOD, json=body).status_code == 200
+    assert owners.calls[0][1][-2:] == ("Your visit", "see you tomorrow")
+    refused = signed_in(owners).post(f"{REMINDER_PATH}/{path}", headers=GOOD, json={"heading": "x" * 61})
+    assert refused.status_code == 422 and len(owners.calls) == 1
 
 
 @pytest.mark.parametrize("path", ["preview", "test"])

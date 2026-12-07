@@ -63,6 +63,8 @@ from contracts import (
     OwnerBusinessType,
     OwnerEmail,
     OwnerName,
+    OwnerReminderHeading,
+    OwnerReminderIntro,
     OwnerReminderNote,
     PaymentStatus,
     Plan,
@@ -78,6 +80,8 @@ from contracts import (
     StoredEmail,
     StoredLink,
     StoredPhone,
+    StoredReminderHeading,
+    StoredReminderIntro,
     StoredReminderNote,
     TimeZoneName,
     TrialPlan,
@@ -620,6 +624,8 @@ class ReminderSettings(BaseModel):
         early_enabled: Customers get the earlier reminder, while the plan allows it.
         early_hours: How early the earlier reminder is, in hours.
         note: The note added to reminders, or ``None``.
+        heading: The business's own reminder heading, or ``None`` for the standard one.
+        intro: The business's own opening message, or ``None`` for the standard one.
     """
 
     model_config = STRICT
@@ -629,6 +635,8 @@ class ReminderSettings(BaseModel):
     early_enabled: bool
     early_hours: ReminderEarlyHours
     note: StoredReminderNote | None
+    heading: StoredReminderHeading | None = None
+    intro: StoredReminderIntro | None = None
 
 
 class ReminderPreview(BaseModel):
@@ -653,6 +661,8 @@ class ReminderChanges(BaseModel):
         early_enabled: Send the earlier reminder.
         early_hours: How early the earlier reminder is, in hours.
         note: The note for reminders; ``None`` clears it.
+        heading: The reminder heading; ``None`` restores the standard one.
+        intro: The opening message; ``None`` restores the standard one.
     """
 
     model_config = STRICT
@@ -661,10 +671,12 @@ class ReminderChanges(BaseModel):
     early_enabled: bool | None = None
     early_hours: ReminderEarlyHours | None = None
     note: OwnerReminderNote | None = None
+    heading: OwnerReminderHeading | None = None
+    intro: OwnerReminderIntro | None = None
 
     @model_validator(mode="after")
     def check_clearing(self) -> "ReminderChanges":
-        """Refuse ``None`` for anything but the note.
+        """Refuse ``None`` for anything but the wording.
 
         Returns:
             The changes.
@@ -672,7 +684,7 @@ class ReminderChanges(BaseModel):
         Raises:
             ValueError: If a switch or the timing is given as ``None``.
         """
-        for name in sorted(self.model_fields_set - {"note"}):
+        for name in sorted(self.model_fields_set - {"note", "heading", "intro"}):
             if getattr(self, name) is None:
                 raise ValueError(f"{name} cannot be cleared")
         return self
@@ -683,6 +695,8 @@ _REMINDER_COLUMNS = {
     "early_enabled": "reminder_early_enabled",
     "early_hours": "reminder_early_hours",
     "note": "reminder_note",
+    "heading": "reminder_heading",
+    "intro": "reminder_intro",
 }
 
 
@@ -1486,7 +1500,8 @@ class OwnerService:
         """
         row: Any = connection.execute(
             "SELECT (plan = ANY(%s::text[]) OR COALESCE(trial_ends_at > now(), false)), reminder_day_enabled, "
-            "reminder_early_enabled, reminder_early_hours::int, reminder_note FROM businesses WHERE id = %s",
+            "reminder_early_enabled, reminder_early_hours::int, reminder_note, reminder_heading, reminder_intro "
+            "FROM businesses WHERE id = %s",
             (list(PAID_PLANS), business.id),
         ).fetchone()
         return from_row(ReminderSettings, row)
@@ -1538,13 +1553,22 @@ class OwnerService:
                 )
             return self._reminder_settings(connection, business)
 
-    def preview_reminder(self, account: str, slug: str, note: OwnerReminderNote | None) -> ReminderPreview:
-        """Show the reminder customers get, using a note that may not be saved yet.
+    def preview_reminder(
+        self,
+        account: str,
+        slug: str,
+        note: OwnerReminderNote | None,
+        heading: OwnerReminderHeading | None = None,
+        intro: OwnerReminderIntro | None = None,
+    ) -> ReminderPreview:
+        """Show the reminder customers get, using wording that may not be saved yet.
 
         Args:
             account: The verified account identifier.
             slug: The business's public identifier.
             note: The note as typed, already checked, or ``None`` for no note.
+            heading: The heading as typed, or ``None`` for the standard one.
+            intro: The opening message as typed, or ``None`` for the standard one.
 
         Returns:
             The subject and HTML body of the reminder for a made-up booking.
@@ -1556,12 +1580,20 @@ class OwnerService:
             business = self._member_business(connection, account, slug)
         if self._notifier is None:
             raise NotFoundError("Reminders are not available here.")
-        message = self._notifier.sample_reminder(business.id, "customer@example.com", note)
+        message = self._notifier.sample_reminder(business.id, "customer@example.com", note, heading, intro)
         if message is None:
             raise NotFoundError("Business not found.")
         return ReminderPreview(subject=message.subject, html=message.html)
 
-    def send_reminder_test(self, account: str, slug: str, to: str, note: OwnerReminderNote | None) -> str:
+    def send_reminder_test(
+        self,
+        account: str,
+        slug: str,
+        to: str,
+        note: OwnerReminderNote | None,
+        heading: OwnerReminderHeading | None = None,
+        intro: OwnerReminderIntro | None = None,
+    ) -> str:
         """Email the reminder, for a made-up booking, to the owner's own address.
 
         Args:
@@ -1569,6 +1601,8 @@ class OwnerService:
             slug: The business's public identifier.
             to: The owner's sign-in address, read from their verified token, never from the request.
             note: The note as typed, already checked, or ``None`` for no note.
+            heading: The heading as typed, or ``None`` for the standard one.
+            intro: The opening message as typed, or ``None`` for the standard one.
 
         Returns:
             ``sent``, ``skipped`` when email is not configured, or ``failed``.
@@ -1589,7 +1623,7 @@ class OwnerService:
             if int(row[0]) >= REMINDER_TESTS_PER_HOUR:
                 raise TooManyRequestsError("You have sent several test emails. Please try again in a little while.")
             connection.execute("INSERT INTO reminder_tests (business_id) VALUES (%s)", (business.id,))
-        outcome = self._notifier.send_reminder_test(business.id, to, note)
+        outcome = self._notifier.send_reminder_test(business.id, to, note, heading, intro)
         if outcome == "dropped":
             raise NotFoundError("Business not found.")
         return outcome

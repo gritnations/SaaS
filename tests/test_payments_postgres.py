@@ -203,26 +203,34 @@ class RecordingNotifier:
         """
         self.events.append(("payment_link", booking_id, checkout_url))
 
-    def sample_reminder(self, business_id: str, to: str, note: str | None) -> Message | None:
+    def sample_reminder(
+        self, business_id: str, to: str, note: str | None, heading: str | None = None, intro: str | None = None
+    ) -> Message | None:
         """Build nothing: these tests never preview a reminder.
 
         Args:
             business_id: The business.
             to: The address.
             note: The note.
+            heading: The heading.
+            intro: The opening message.
 
         Returns:
             ``None``.
         """
         return None
 
-    def send_reminder_test(self, business_id: str, to: str, note: str | None) -> str:
+    def send_reminder_test(
+        self, business_id: str, to: str, note: str | None, heading: str | None = None, intro: str | None = None
+    ) -> str:
         """Send nothing: these tests never send a test reminder.
 
         Args:
             business_id: The business.
             to: The address.
             note: The note.
+            heading: The heading.
+            intro: The opening message.
 
         Returns:
             ``skipped``.
