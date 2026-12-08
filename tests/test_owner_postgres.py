@@ -536,3 +536,60 @@ def test_period_figures_count_complete_weeks_against_the_ones_before(pair: Pair)
         pair.owners.period_figures(pair.owner_a, pair.a, 5, now)
     with pytest.raises(NotFoundError):
         pair.owners.period_figures(pair.owner_a, pair.b, 4, now)
+
+
+def test_period_figures_list_the_five_most_booked_services(pair: Pair) -> None:
+    """Only confirmed appointments inside the period count, equal counts go by name and the sixth is left out."""
+    booked = {
+        # service name: (active, confirmed appointments inside the period)
+        "Foxtrot": (True, 1),
+        "Echo": (True, 1),
+        "Delta": (True, 2),
+        "Charlie": (False, 3),
+        "Bravo": (True, 3),
+        "Alpha": (True, 4),
+    }
+    inside = datetime(2026, 10, 1, 9, tzinfo=UTC)
+    rows = [(name, "confirmed", inside) for name, (_, count) in booked.items() for _ in range(count)]
+    rows += [("Echo", "cancelled", inside)] * 5
+    rows += [("Echo", "confirmed", datetime(2026, 10, 27, 9, tzinfo=UTC))] * 5  # the week in progress
+    with pair_database() as connection:
+        business: Any = connection.execute("SELECT id FROM businesses WHERE slug = %s", (pair.a,)).fetchone()
+        ids: dict[str, Any] = {}
+        for name, (active, _) in booked.items():
+            added: Any = connection.execute(
+                "INSERT INTO services (business_id, slug, name, duration_minutes, price_minor, active) "
+                "VALUES (%s, %s, %s, 30, 0, %s) RETURNING id",
+                (business[0], f"top-{name.lower()}", name, active),
+            ).fetchone()
+            ids[name] = added[0]
+        for number, (name, status, day) in enumerate(rows):
+            starts_at = day + timedelta(hours=number)
+            ends_at = starts_at + timedelta(minutes=30)
+            cancelled = status == "cancelled"
+            connection.execute(
+                "INSERT INTO bookings (business_id, service_id, reference, status, starts_at, ends_at, "
+                "blocked_until, price_minor, customer_name, customer_email, payment_status, cancelled_at, "
+                "cancelled_by) VALUES (%s, %s, %s, %s, %s, %s, %s, 0, 'C', 'c@example.com', 'not_required', %s, %s)",
+                (
+                    business[0],
+                    ids[name],
+                    f"TOPS{number:06d}",
+                    status,
+                    starts_at,
+                    ends_at,
+                    ends_at,
+                    starts_at if cancelled else None,
+                    "owner" if cancelled else None,
+                ),
+            )
+    now = datetime(2026, 10, 28, 12, tzinfo=UTC)
+    found = pair.owners.period_figures(pair.owner_a, pair.a, 4, now)
+    assert [(service.name, service.bookings) for service in found.top_services] == [
+        ("Alpha", 4),
+        ("Bravo", 3),
+        ("Charlie", 3),
+        ("Delta", 2),
+        ("Echo", 1),
+    ]
+    assert pair.owners.period_figures(pair.owner_b, pair.b, 4, now).top_services == ()

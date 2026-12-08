@@ -28,11 +28,24 @@ function isDay(value) {
 }
 
 /**
+ * Read the most booked services.
+ * @param {unknown} list The list from the server.
+ * @returns {{name: string, bookings: number}[] | null} The services, or null if the list or any entry is wrong.
+ */
+function topServices(list) {
+  if (!Array.isArray(list)) return null;
+  const right = (item) => typeof item?.name === "string" && item.name && Number.isInteger(item.bookings);
+  if (!list.every((item) => right(item) && item.bookings > 0)) return null;
+  return list.map((item) => ({ name: item.name, bookings: item.bookings }));
+}
+
+/**
  * Read the server's figures. Anything missing or wrong means nothing is shown, so that a broken answer never
  * appears as zeros.
  * @param {unknown} data The answer from the server.
  * @returns {{weeks: number, firstDay: string, lastDay: string, bookings: number, bookingsPrevious: number,
- *   cancelled: number, paidOnline: number, payAtVenue: number, returning: number} | null} The figures, or null.
+ *   cancelled: number, paidOnline: number, payAtVenue: number, returning: number,
+ *   topServices: {name: string, bookings: number}[]} | null} The figures, or null.
  */
 export function periodFigures(data) {
   if (!PERIODS.includes(data?.weeks) || !isDay(data.first_day) || !isDay(data.last_day)) return null;
@@ -42,6 +55,9 @@ export function periodFigures(data) {
     if (!Number.isInteger(value) || value < 0) return null;
     figures[name] = value;
   }
+  const services = topServices(data.top_services);
+  if (!services) return null;
+  figures.topServices = services;
   return figures;
 }
 
