@@ -78,11 +78,11 @@ function field(label, control) {
 /**
  * The form for adding a booking.
  * @param {{slug: string, currency: string, zone: string, onDone: (reference: string, link: boolean) => void,
- *   onClose: () => void}} options The business, and what to do after adding (told whether a payment link was sent) or
- *   closing.
+ *   onClose: () => void, customer?: {name: string, email: string, phone: string | null}}} options The business, what to
+ *   do after adding (told whether a payment link was sent) or closing, and a customer to fill in when booking again.
  * @returns {HTMLElement} The form.
  */
-export function addBookingForm({ slug, currency, zone, onDone, onClose }) {
+export function addBookingForm({ slug, currency, zone, onDone, onClose, customer }) {
   const first = today(zone);
   const service = el("select", { id: "add-service", required: true });
   const day = el("input", {
@@ -98,6 +98,11 @@ export function addBookingForm({ slug, currency, zone, onDone, onClose }) {
   const email = el("input", { id: "add-email", type: "email", maxlength: "254", autocomplete: "off", required: true });
   const phone = el("input", { id: "add-phone", type: "tel", maxlength: "32", autocomplete: "off" });
   const note = el("textarea", { id: "add-note", maxlength: "1000" });
+  if (customer) {
+    name.value = customer.name;
+    email.value = customer.email;
+    phone.value = customer.phone || "";
+  }
   const price = el("p", { class: "small muted", id: "add-price" });
   const venue = el("input", { id: "add-pay-venue", type: "radio", name: "add-pay", value: "venue" });
   const online = el("input", { id: "add-pay-online", type: "radio", name: "add-pay", value: "online" });
@@ -148,7 +153,9 @@ export function addBookingForm({ slug, currency, zone, onDone, onClose }) {
     el(
       "p",
       { class: "small muted" },
-      "For a phone or walk-in booking. The customer gets the usual confirmation email.",
+      customer
+        ? "Their details are filled in. They get the usual confirmation email."
+        : "For a phone or walk-in booking. The customer gets the usual confirmation email.",
     ),
     el("div", { class: "add-grid" }, field("Service", service), field("Date", day), field("Time", time)),
     price,
