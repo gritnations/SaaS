@@ -20,7 +20,7 @@ launched. They are not served by the API's host; the customer pages in `public/`
 | `app/look/`     | Page design: look editor with live preview, and the website button.       |
 | `app/plan/`     | Plan, upgrades, the subscription portal, and cancel with a refund.         |
 | `app/customers/` | Owner list of everyone who has booked, built from the bookings.           |
-| `app/customer/` | One customer: contact details, coming, past and cancelled bookings.       |
+| `app/customer/` | One customer: contact details, their bookings, and booking them again.    |
 | `app/insights/` | Owner figures, top services and busy times over 4, 13 or 52 whole weeks.  |
 | `app/more/`     | Phone menu page: Opening hours, Payments, Your plan, Sign out.            |
 | `app/setup/`    | Creates the business after a new owner confirms their email.              |

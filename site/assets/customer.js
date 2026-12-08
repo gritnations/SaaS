@@ -1,6 +1,7 @@
 // Owner screen for one customer: their contact details and their bookings.
 // All text reaches the page through textContent.
 
+import { addBookingForm } from "./add-booking.js";
 import { el, fill } from "./gn.js";
 import { bookingDay, customerDates, customerHistory } from "./customers-model.js";
 import { bookingChip, notice, owner, startOwnerPage } from "./owner.js";
@@ -20,7 +21,7 @@ function contact(customer) {
 }
 
 /**
- * Buttons to reach the customer. An email button only for a plain address, a call button only where there is a number.
+ * Links to reach the customer. An email button only for a plain address, a call button only where there is a number.
  * @param {{email: string, phone: string | null}} customer The customer.
  * @returns {Node[]} The buttons.
  */
@@ -56,10 +57,12 @@ function list(id, bookings, currency, none) {
   fill(byId(id), ...(rows.length ? rows : [el("li", { class: "muted small" }, none)]));
 }
 
-/** Start the page. */
-async function start() {
-  const page = await startOwnerPage("customers");
-  if (!page) return;
+/**
+ * Read this customer from the server and show them.
+ * @param {{slug: string, business: {name: string, time_zone: string}}} page What the page was started with.
+ * @returns {Promise<ReturnType<typeof customerHistory>>} What was shown, or null when it couldn't be.
+ */
+async function show(page) {
   const reference = location.hash.slice(1).toUpperCase();
   const answer = /^[A-Z0-9]{10}$/.test(reference)
     ? await owner(`/businesses/${page.slug}/customers/${reference}`)
@@ -72,17 +75,72 @@ async function start() {
         ? "That customer couldn't be found. Choose one from All customers."
         : "This customer couldn't load. Reload the page to try again.",
     );
-    return;
+    return null;
   }
   document.title = `${found.customer.name} · ${page.business.name}`;
   byId("head-title").textContent = found.customer.name;
   byId("head-sub").textContent = customerDates(found.customer, page.business.time_zone).join(" · ");
   fill(byId("cu-contact"), ...contact(found.customer));
-  fill(byId("cu-actions"), ...actions(found.customer));
   list("cu-coming", found.coming, found.currency, "Nothing coming up.");
   list("cu-earlier", found.earlier, found.currency, "Nothing yet.");
   byId("cu-more").hidden = !found.more;
   byId("cu-page").hidden = false;
+  return found;
+}
+
+/**
+ * The button that opens the add booking form with this customer filled in. Nothing about them goes in the address.
+ * @param {{slug: string, business: {name: string, time_zone: string}}} page What the page was started with.
+ * @param {NonNullable<ReturnType<typeof customerHistory>>} found The customer's page.
+ * @returns {HTMLElement} The button.
+ */
+function bookAgain(page, found) {
+  const panel = byId("add-panel");
+  const button = el("button", { type: "button", class: "btn small" }, "Book again");
+  const close = () => {
+    panel.querySelector("form")?.remove();
+    panel.hidden = true;
+    button.hidden = false;
+  };
+  button.addEventListener("click", () => {
+    notice("app-msg", "");
+    panel.append(
+      addBookingForm({
+        slug: page.slug,
+        currency: found.currency,
+        zone: page.business.time_zone,
+        customer: found.customer,
+        onClose: () => {
+          close();
+          button.focus();
+        },
+        onDone: async (reference, link) => {
+          close();
+          if (!(await show(page))) return;
+          notice(
+            "app-msg",
+            link
+              ? `Added ${reference}. The customer has been emailed a payment link.`
+              : `Added ${reference}. The customer has been emailed.`,
+            true,
+          );
+          byId("app-msg").scrollIntoView({ block: "nearest" });
+        },
+      }),
+    );
+    panel.hidden = false;
+    button.hidden = true;
+    byId("add-service").focus();
+  });
+  return button;
+}
+
+/** Start the page. */
+async function start() {
+  const page = await startOwnerPage("customers");
+  if (!page) return;
+  const found = await show(page);
+  if (found) fill(byId("cu-actions"), bookAgain(page, found), ...actions(found.customer));
 }
 
 start();
