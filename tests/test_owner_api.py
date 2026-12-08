@@ -18,6 +18,8 @@ from api.main import create_api
 from booking.availability import Slot
 from booking.owner import (
     ConflictError,
+    DayCount,
+    HourCount,
     HoursBlock,
     InvalidChangeError,
     Membership,
@@ -213,6 +215,8 @@ class FakeOwners:
             due_at_venue_minor=4800,
             returning_customers=11,
             top_services=(TopService(name="Consultation", bookings=18), TopService(name="Review", bookings=12)),
+            by_weekday=(DayCount(weekday=1, open=True, bookings=18),),
+            by_hour=(HourCount(hour=9, open=False, bookings=7),),
         )
 
     def week_figures(self, account: str, slug: str) -> WeekFigures:
@@ -731,6 +735,8 @@ def test_period_figures_are_returned_as_numbers_only(query: str, weeks: int) -> 
         "due_at_venue_minor": 4800,
         "returning_customers": 11,
         "top_services": [{"name": "Consultation", "bookings": 18}, {"name": "Review", "bookings": 12}],
+        "by_weekday": [{"weekday": 1, "open": True, "bookings": 18}],
+        "by_hour": [{"hour": 9, "open": False, "bookings": 7}],
     }
     assert owners.calls == [("period_figures", (ACCOUNT, "example", weeks))]
 

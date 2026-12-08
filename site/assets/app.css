@@ -668,6 +668,15 @@ body.app {
   white-space: nowrap;
 }
 
+.busy-list span {
+  flex: none;
+}
+
+.busy-list strong {
+  white-space: normal;
+  text-align: right;
+}
+
 .top-list.waiting {
   visibility: hidden;
 }

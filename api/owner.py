@@ -745,6 +745,34 @@ class TopServiceOut(BaseModel):
     bookings: int
 
 
+class DayCountOut(BaseModel):
+    """One weekday's confirmed appointments in a period.
+
+    Attributes:
+        weekday: 0 = Sunday ... 6 = Saturday.
+        open: Whether the business has working hours on it now.
+        bookings: Confirmed appointments that start on it.
+    """
+
+    weekday: int
+    open: bool
+    bookings: int
+
+
+class HourCountOut(BaseModel):
+    """The confirmed appointments that start within one hour of the day.
+
+    Attributes:
+        hour: 0 to 23, in the business's time zone.
+        open: Whether the business is open for the whole hour on some weekday now.
+        bookings: Confirmed appointments that start in it.
+    """
+
+    hour: int
+    open: bool
+    bookings: int
+
+
 class PeriodFiguresOut(BaseModel):
     """A run of complete weeks against the same number of weeks before it.
 
@@ -759,6 +787,8 @@ class PeriodFiguresOut(BaseModel):
         due_at_venue_minor: To be paid at the venue for the period's confirmed appointments, in minor units.
         returning_customers: The period's customers who also had a confirmed appointment before it.
         top_services: The services with the most confirmed appointments in the period, at most five, most first.
+        by_weekday: All seven weekdays with their confirmed appointments.
+        by_hour: The hours that are open or had a confirmed appointment, earliest first.
     """
 
     weeks: int
@@ -771,6 +801,8 @@ class PeriodFiguresOut(BaseModel):
     due_at_venue_minor: int
     returning_customers: int
     top_services: list[TopServiceOut]
+    by_weekday: list[DayCountOut]
+    by_hour: list[HourCountOut]
 
 
 class WeekFiguresOut(BaseModel):

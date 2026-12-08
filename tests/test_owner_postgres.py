@@ -593,3 +593,64 @@ def test_period_figures_list_the_five_most_booked_services(pair: Pair) -> None:
         ("Echo", 1),
     ]
     assert pair.owners.period_figures(pair.owner_b, pair.b, 4, now).top_services == ()
+
+
+def test_period_figures_count_busy_times_by_the_local_clock(pair: Pair) -> None:
+    """Weekday and hour are the business's own, on both sides of a clock change, and cancellations are left out.
+
+    "Now" is Wednesday 4 November 2026, so four weeks run from 5 October to 1 November. Britain's clocks go back on
+    25 October, so the same UTC time is an hour apart on the local clock before and after.
+    """
+    rows = [
+        ("2026-10-11 23:30", "confirmed"),  # Monday 00:30 local, still Sunday in UTC
+        ("2026-10-12 08:30", "confirmed"),  # Monday 09:30
+        ("2026-10-20 09:30", "confirmed"),  # Tuesday 10:30
+        ("2026-10-27 09:30", "confirmed"),  # Tuesday 09:30, after the change
+        ("2026-10-13 12:00", "cancelled"),
+    ]
+    with pair_database() as connection:
+        ids: Any = connection.execute(
+            "SELECT b.id, s.id FROM businesses b JOIN services s ON s.business_id = b.id WHERE b.slug = %s",
+            (pair.a,),
+        ).fetchone()
+        connection.execute("DELETE FROM weekly_hours WHERE business_id = %s", (ids[0],))
+        connection.execute(
+            "INSERT INTO weekly_hours (business_id, weekday, start_time, end_time) "
+            "VALUES (%s, 1, '09:00', '12:00'), (%s, 2, '09:30', '11:00')",
+            (ids[0], ids[0]),
+        )
+        for number, (start, status) in enumerate(rows):
+            starts_at = datetime.fromisoformat(start).replace(tzinfo=UTC)
+            ends_at = starts_at + timedelta(minutes=30)
+            cancelled = status == "cancelled"
+            connection.execute(
+                "INSERT INTO bookings (business_id, service_id, reference, status, starts_at, ends_at, "
+                "blocked_until, price_minor, customer_name, customer_email, payment_status, cancelled_at, "
+                "cancelled_by) VALUES (%s, %s, %s, %s, %s, %s, %s, 0, 'C', 'c@example.com', 'not_required', %s, %s)",
+                (
+                    *ids,
+                    f"BUSY{number:06d}",
+                    status,
+                    starts_at,
+                    ends_at,
+                    ends_at,
+                    starts_at if cancelled else None,
+                    "owner" if cancelled else None,
+                ),
+            )
+    found = pair.owners.period_figures(pair.owner_a, pair.a, 4, datetime(2026, 11, 4, 12, tzinfo=UTC))
+    assert [(day.weekday, day.open, day.bookings) for day in found.by_weekday] == [
+        (0, False, 0),
+        (1, True, 2),
+        (2, True, 2),
+        (3, False, 0),
+        (4, False, 0),
+        (5, False, 0),
+        (6, False, 0),
+    ]
+    assert [(hour.hour, hour.open, hour.bookings) for hour in found.by_hour] == [
+        (0, False, 1),
+        (9, True, 2),
+        (10, True, 1),
+        (11, True, 0),
+    ]
