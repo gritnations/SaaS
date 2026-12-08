@@ -17,19 +17,21 @@
   <body class="app">
     <aside class="side" id="side" aria-label="Main menu"></aside>
     <main class="main">
+      <p class="cust-back"><a class="btn ghost small" href="/app/customers/">← All customers</a></p>
       <header class="head">
         <div>
           <span class="muted small" id="head-sub">&nbsp;</span>
           <h1 id="head-title">Customer</h1>
         </div>
       </header>
-      <p><a class="small" href="/app/customers/">All customers</a></p>
       <p class="notice warn" id="app-msg" role="alert" hidden></p>
 
       <div class="cust-page" id="cu-page" hidden>
+        <p class="muted">Email or call this customer, or choose a booking below to see, move or cancel it.</p>
         <section class="panel" aria-labelledby="contact-h">
           <h2 id="contact-h">Contact</h2>
           <p id="cu-contact"></p>
+          <div class="cust-actions" id="cu-actions"></div>
         </section>
         <section class="panel" aria-labelledby="coming-h">
           <h2 id="coming-h">Coming appointments</h2>

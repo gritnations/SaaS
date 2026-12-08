@@ -10,18 +10,27 @@ const PLAIN_EMAIL = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 const byId = (id) => document.getElementById(id);
 
 /**
- * The customer's email and phone, as links where that is safe.
+ * The customer's email and phone, as text.
  * @param {{email: string, phone: string | null}} customer The customer.
  * @returns {Node[]} What to show.
  */
 function contact(customer) {
-  const email = PLAIN_EMAIL.test(customer.email)
-    ? el("a", { href: `mailto:${customer.email}` }, customer.email)
-    : el("span", {}, customer.email);
-  if (!customer.phone) return [email];
-  const number = customer.phone.replace(/[^+0-9]/g, "");
-  const phone = number ? el("a", { href: `tel:${number}` }, customer.phone) : el("span", {}, customer.phone);
-  return [email, el("br"), phone];
+  const email = el("span", {}, customer.email);
+  return customer.phone ? [email, el("br"), el("span", {}, customer.phone)] : [email];
+}
+
+/**
+ * Buttons to reach the customer. An email button only for a plain address, a call button only where there is a number.
+ * @param {{email: string, phone: string | null}} customer The customer.
+ * @returns {Node[]} The buttons.
+ */
+function actions(customer) {
+  const button = (href, text) => el("a", { class: "btn ghost small", href }, text);
+  const buttons = [];
+  if (PLAIN_EMAIL.test(customer.email)) buttons.push(button(`mailto:${customer.email}`, "Email"));
+  const number = (customer.phone || "").replace(/[^+0-9]/g, "");
+  if (number) buttons.push(button(`tel:${number}`, "Call"));
+  return buttons;
 }
 
 /**
@@ -69,6 +78,7 @@ async function start() {
   byId("head-title").textContent = found.customer.name;
   byId("head-sub").textContent = customerDates(found.customer, page.business.time_zone).join(" · ");
   fill(byId("cu-contact"), ...contact(found.customer));
+  fill(byId("cu-actions"), ...actions(found.customer));
   list("cu-coming", found.coming, found.currency, "Nothing coming up.");
   list("cu-earlier", found.earlier, found.currency, "Nothing yet.");
   byId("cu-more").hidden = !found.more;

@@ -722,6 +722,40 @@ body.app {
   gap: 20px;
 }
 
+.cust-back {
+  margin: 0;
+}
+
+.cust-page > p {
+  margin: 0;
+}
+
+.cust-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cust-back .btn,
+.cust-actions .btn {
+  min-height: 44px;
+}
+
+/* An arrow says a booking row can be opened. */
+.cust-page .cust-list a {
+  position: relative;
+  padding-right: 24px;
+}
+
+.cust-page .cust-list a::after {
+  content: "›";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+  font-size: 22px;
+}
+
 .cust-list div {
   display: grid;
   gap: 2px;
