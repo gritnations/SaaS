@@ -804,6 +804,60 @@ def busy_times(
     )
 
 
+MAX_CUSTOMERS = 200
+"""How many customers one list holds."""
+
+
+class Customer(BaseModel):
+    """One person who has booked with a business, told apart by email address, ignoring capitals.
+
+    Attributes:
+        name: The name on their most recently made booking.
+        email: The address on that booking.
+        phone: The phone number on the most recently made booking that has one, or ``None``.
+        bookings: Their confirmed appointments, past and coming.
+        last_appointment: When their latest confirmed appointment that has ended started, or ``None``.
+        next_appointment: When their earliest confirmed appointment still to end starts, or ``None``.
+    """
+
+    model_config = STRICT
+
+    name: str
+    email: StoredEmail
+    phone: str | None
+    bookings: int
+    last_appointment: AwareDatetime | None
+    next_appointment: AwareDatetime | None
+
+
+class CustomerList(BaseModel):
+    """A business's customers.
+
+    Attributes:
+        customers: Up to :data:`MAX_CUSTOMERS`, latest confirmed appointment first, then those with none.
+        more: Whether there are others that are not listed.
+    """
+
+    model_config = STRICT
+
+    customers: tuple[Customer, ...]
+    more: bool
+
+
+_CUSTOMERS = (
+    "SELECT (array_agg(customer_name ORDER BY created_at DESC, id))[1], "
+    "(array_agg(customer_email ORDER BY created_at DESC, id))[1], "
+    "(array_agg(customer_phone ORDER BY created_at DESC, id) FILTER (WHERE customer_phone IS NOT NULL))[1], "
+    "count(*) FILTER (WHERE status = 'confirmed'), "
+    "max(starts_at) FILTER (WHERE status = 'confirmed' AND ends_at <= %(now)s), "
+    "min(starts_at) FILTER (WHERE status = 'confirmed' AND ends_at > %(now)s) "
+    "FROM bookings WHERE business_id = %(business)s AND status IN ('confirmed', 'cancelled') "
+    "GROUP BY lower(customer_email) "
+    "ORDER BY max(starts_at) FILTER (WHERE status = 'confirmed') DESC NULLS LAST, lower(customer_email) LIMIT %(limit)s"
+)
+"""Group a business's confirmed and cancelled bookings by email address. Unpaid holds make nobody a customer."""
+
+
 class ReminderSettings(BaseModel):
     """A business's reminder settings.
 
@@ -1344,6 +1398,32 @@ class OwnerService:
         if row is None:
             raise NotFoundError("Booking not found.")
         return business, from_row(OwnerBooking, row)
+
+    def customers(self, account: str, slug: str, now: datetime | None = None) -> CustomerList:
+        """List the people who have booked with the business. Owner only.
+
+        Args:
+            account: The verified account identifier.
+            slug: The business's public identifier.
+            now: The moment that parts past appointments from coming ones. ``None`` means the present.
+
+        Returns:
+            The customers.
+
+        Raises:
+            NotFoundError: If the account does not manage the business.
+            PermissionDeniedError: If the account is a staff member.
+        """
+        with self._database.connection() as connection:
+            business = self._member_business(connection, account, slug)
+            rows = connection.execute(
+                _CUSTOMERS,
+                {"business": business.id, "now": now or datetime.now(UTC), "limit": MAX_CUSTOMERS + 1},
+            ).fetchall()
+        return CustomerList(
+            customers=tuple(from_row(Customer, row) for row in rows[:MAX_CUSTOMERS]),
+            more=len(rows) > MAX_CUSTOMERS,
+        )
 
     def search_bookings(self, account: str, slug: str, query: str) -> tuple[Business, SearchResult]:
         """Search all of a business's bookings, past and future, from what the owner typed.

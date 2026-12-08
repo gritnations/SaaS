@@ -18,6 +18,8 @@ from api.main import create_api
 from booking.availability import Slot
 from booking.owner import (
     ConflictError,
+    Customer,
+    CustomerList,
     DayCount,
     HourCount,
     HoursBlock,
@@ -191,6 +193,27 @@ class FakeOwners:
         """
         self._record("memberships", account)
         return [Membership(slug="example", name="Example Advisory", role="owner", time_zone="Asia/Riyadh")]
+
+    def customers(self, account: str, slug: str) -> CustomerList:
+        """Return one fixed customer.
+
+        Args:
+            account: The account.
+            slug: Business slug.
+
+        Returns:
+            The list.
+        """
+        self._record("customers", account, slug)
+        sam = Customer(
+            name="Sam Customer",
+            email="sam@example.com",
+            phone=None,
+            bookings=3,
+            last_appointment=datetime(2026, 10, 12, 9, tzinfo=UTC),
+            next_appointment=None,
+        )
+        return CustomerList(customers=(sam,), more=False)
 
     def period_figures(self, account: str, slug: str, weeks: int) -> PeriodFigures:
         """Return fixed figures.
@@ -628,6 +651,7 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
     ("get", "/owner/businesses/example/bookings?start=2026-10-19", None),
     ("get", "/owner/businesses/example/week-figures", None),
     ("get", "/owner/businesses/example/period-figures", None),
+    ("get", "/owner/businesses/example/customers", None),
     ("get", "/owner/businesses/example/bookings/ZA2JBN2C5B", None),
     ("post", "/owner/businesses/example/bookings/search", {"query": "Sam"}),
     ("get", "/owner/businesses/example/services", None),
@@ -1438,3 +1462,24 @@ def test_a_booking_shows_when_its_reminders_were_sent_in_the_business_time_zone(
         None,
         True,
     )
+
+
+def test_customers_are_returned_with_their_dates() -> None:
+    """The list holds each customer's contact details, count and dates, and says whether there are more."""
+    owners = FakeOwners()
+    response = signed_in(owners).get("/owner/businesses/example/customers", headers=GOOD)
+    assert response.status_code == 200
+    assert response.json() == {
+        "customers": [
+            {
+                "name": "Sam Customer",
+                "email": "sam@example.com",
+                "phone": None,
+                "bookings": 3,
+                "last_appointment": "2026-10-12T09:00:00Z",
+                "next_appointment": None,
+            }
+        ],
+        "more": False,
+    }
+    assert owners.calls == [("customers", (ACCOUNT, "example"))]
