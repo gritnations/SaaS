@@ -8,6 +8,7 @@ Routes:
     * ``GET /owner/me``: the businesses the account manages.
     * ``GET /owner/businesses/{business}/bookings``: bookings with customer details for a run of days.
     * ``GET /owner/businesses/{business}/week-figures``: this week's totals against last week's.
+    * ``GET /owner/businesses/{business}/email-usage``: this month's customer emails against the plan's limit.
     * ``GET /owner/businesses/{business}/period-figures``: the last 4, 13 or 52 complete weeks against the same
       number before them.
     * ``GET /owner/businesses/{business}/customers``: the people who have booked, built from their bookings.
@@ -46,6 +47,7 @@ from api.look import LookBackend, add_owner_routes
 from api.team import TeamBackend
 from booking.availability import session_label, time_to_minutes
 from booking.billing import BillingBackend
+from booking.caps import EmailUsage
 from booking.owner import (
     BUSINESS_TYPE_PATTERN,
     CLEARABLE_SETTINGS,
@@ -181,6 +183,18 @@ class OwnerBackend(Protocol):
 
         Returns:
             The figures.
+        """
+        ...
+
+    def email_usage(self, account: str, slug: str) -> EmailUsage:
+        """See :meth:`booking.owner.OwnerService.email_usage`.
+
+        Args:
+            account: The verified account identifier.
+            slug: Business slug.
+
+        Returns:
+            The count against the limit.
         """
         ...
 
@@ -2088,6 +2102,19 @@ def build_router(
         """
         found = answer(lambda: service().week_figures(who, business))
         return WeekFiguresOut(**found.model_dump())
+
+    @router.get("/businesses/{business}/email-usage", response_model=EmailUsage)
+    def email_usage(who: Account, business: Slug) -> EmailUsage:
+        """Read this month's customer emails against the plan's limit. Owner only.
+
+        Args:
+            who: The verified account.
+            business: Business slug.
+
+        Returns:
+            The count against the limit.
+        """
+        return answer(lambda: service().email_usage(who, business))
 
     @router.get("/businesses/{business}/period-figures", response_model=PeriodFiguresOut)
     def period_figures(

@@ -16,6 +16,7 @@ from helpers import ORIGIN, TRUSTED_HOST, FakeDatabase
 from api.auth import TokenError
 from api.main import create_api
 from booking.availability import Slot
+from booking.caps import EmailUsage
 from booking.owner import (
     ConflictError,
     Customer,
@@ -280,6 +281,19 @@ class FakeOwners:
             due_at_venue_minor=1200,
             returning_customers=3,
         )
+
+    def email_usage(self, account: str, slug: str) -> EmailUsage:
+        """Return a fixed count.
+
+        Args:
+            account: The account.
+            slug: Business slug.
+
+        Returns:
+            The count.
+        """
+        self._record("email_usage", account, slug)
+        return EmailUsage(sent=80, limit=100, state="near")
 
     def bookings(self, account: str, slug: str, start: date, days: int) -> tuple[Business, list[OwnerBooking]]:
         """Return one booking.
@@ -759,6 +773,15 @@ def test_week_figures_are_returned_as_numbers_only() -> None:
         "returning_customers": 3,
     }
     assert owners.calls == [("week_figures", (ACCOUNT, "example"))]
+
+
+def test_email_usage_is_returned_as_a_count_and_a_state() -> None:
+    """The answer holds this month's count, the limit and where it stands."""
+    owners = FakeOwners()
+    response = signed_in(owners).get("/owner/businesses/example/email-usage", headers=GOOD)
+    assert response.status_code == 200
+    assert response.json() == {"sent": 80, "limit": 100, "state": "near"}
+    assert owners.calls == [("email_usage", (ACCOUNT, "example"))]
 
 
 @pytest.mark.parametrize(("query", "weeks"), [("", 4), ("?weeks=4", 4), ("?weeks=13", 13), ("?weeks=52", 52)])

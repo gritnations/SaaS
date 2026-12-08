@@ -23,6 +23,7 @@ from psycopg import errors
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from booking.availability import normalize_break, time_to_minutes
+from booking.caps import EmailUsage, read_usage
 from booking.links import CustomerLinks
 from booking.refunds import refund_paid_booking
 from booking.reminders import MAX_ATTEMPTS
@@ -1342,6 +1343,26 @@ class OwnerService:
             due_at_venue_minor=row[4],
             returning_customers=returning[0],
         )
+
+    def email_usage(self, account: str, slug: str) -> EmailUsage:
+        """Read what the business has used of this month's customer emails.
+
+        Owner only.
+
+        Args:
+            account: The verified account identifier.
+            slug: The business's public identifier.
+
+        Returns:
+            The count against the limit.
+
+        Raises:
+            NotFoundError: If the account does not manage the business.
+            PermissionDeniedError: If the account is a staff member.
+        """
+        with self._database.connection() as connection:
+            business = self._member_business(connection, account, slug)
+            return read_usage(connection, business.id)
 
     def period_figures(self, account: str, slug: str, weeks: int, now: datetime | None = None) -> PeriodFigures:
         """Count the last complete weeks against the same number of weeks before them.

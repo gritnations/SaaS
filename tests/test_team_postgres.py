@@ -359,6 +359,7 @@ def calls(shop: Shop) -> dict[str, Callable[[str], object]]:
         "bookings": lambda a: o.bookings(a, s, shop.day, 7),
         "booking_by_reference": lambda a: o.booking_by_reference(a, s, shop.reference),
         "week_figures": lambda a: o.week_figures(a, s),
+        "email_usage": lambda a: o.email_usage(a, s),
         "period_figures": lambda a: o.period_figures(a, s, 4),
         "customers": lambda a: o.customers(a, s),
         "customer": lambda a: o.customer(a, s, shop.reference),
