@@ -138,6 +138,9 @@ class OwnerBackend(Protocol):
         Args:
             account: The account.
             slug: Business slug.
+
+        Returns:
+            The customers.
         """
         ...
 

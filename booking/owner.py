@@ -834,7 +834,7 @@ class CustomerList(BaseModel):
     """A business's customers.
 
     Attributes:
-        customers: Up to :data:`MAX_CUSTOMERS`, those with the latest appointment dates first.
+        customers: Up to :data:`MAX_CUSTOMERS`, latest confirmed appointment first, then those with none.
         more: Whether there are others that are not listed.
     """
 
@@ -852,7 +852,8 @@ _CUSTOMERS = (
     "max(starts_at) FILTER (WHERE status = 'confirmed' AND ends_at <= %(now)s), "
     "min(starts_at) FILTER (WHERE status = 'confirmed' AND ends_at > %(now)s) "
     "FROM bookings WHERE business_id = %(business)s AND status IN ('confirmed', 'cancelled') "
-    "GROUP BY lower(customer_email) ORDER BY max(starts_at) DESC, lower(customer_email) LIMIT %(limit)s"
+    "GROUP BY lower(customer_email) "
+    "ORDER BY max(starts_at) FILTER (WHERE status = 'confirmed') DESC NULLS LAST, lower(customer_email) LIMIT %(limit)s"
 )
 """Group a business's confirmed and cancelled bookings by email address. Unpaid holds make nobody a customer."""
 

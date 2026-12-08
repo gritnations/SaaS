@@ -657,13 +657,13 @@ def test_period_figures_count_busy_times_by_the_local_clock(pair: Pair) -> None:
 
 
 def test_customers_are_one_per_email_address_of_this_business(pair: Pair) -> None:
-    """Capitals make no second customer, the latest booking names them, and unpaid holds make nobody a customer."""
+    """Capitals make no second customer, unpaid holds make nobody one, and a cancelled date does not sort."""
     rows = [
         # (email, name, phone, status, UTC start, made on)
         ("Pat@Example.com", "Pat Old", "07000 000001", "confirmed", "2026-10-05 10:00", "2026-10-01"),
         ("pat@example.com", "Pat New", None, "confirmed", "2026-11-20 10:00", "2026-10-02"),
         ("pat@example.com", "Pat New", None, "cancelled", "2026-10-06 10:00", "2026-10-02"),
-        ("kim@example.com", "Kim", None, "cancelled", "2026-10-07 10:00", "2026-10-03"),
+        ("kim@example.com", "Kim", None, "cancelled", "2026-12-15 10:00", "2026-10-03"),
         ("hold@example.com", "Hold", None, "pending_payment", "2026-12-01 10:00", "2026-10-04"),
     ]
     with pair_database() as connection:
@@ -708,6 +708,6 @@ def test_customers_are_one_per_email_address_of_this_business(pair: Pair) -> Non
     assert pat.last_appointment == datetime(2026, 10, 5, 10, tzinfo=UTC)
     assert pat.next_appointment == datetime(2026, 11, 20, 10, tzinfo=UTC)
     assert (kim.last_appointment, kim.next_appointment) == (None, None)
-    assert pair.owners.customers(pair.owner_b, pair.b).customers == ()
+    assert [c.email for c in pair.owners.customers(pair.owner_b, pair.b).customers] == ["b@example.com"]
     with pytest.raises(NotFoundError):
         pair.owners.customers(pair.owner_a, pair.b)
