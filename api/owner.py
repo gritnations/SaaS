@@ -10,6 +10,7 @@ Routes:
     * ``GET /owner/businesses/{business}/week-figures``: this week's totals against last week's.
     * ``GET /owner/businesses/{business}/period-figures``: the last 4, 13 or 52 complete weeks against the same
       number before them.
+    * ``GET /owner/businesses/{business}/customers``: the people who have booked, built from their bookings.
     * ``GET /owner/businesses/{business}/bookings/{reference}``: one booking by reference.
     * ``POST /owner/businesses/{business}/bookings``: add a booking for a customer (phone or walk-in).
     * ``GET /owner/businesses/{business}/open-times``: the sessions the business may book a customer into.
@@ -51,6 +52,7 @@ from booking.owner import (
     PERIOD_WEEKS,
     REGION_PATTERN,
     ConflictError,
+    CustomerList,
     HoursBlock,
     InvalidChangeError,
     Membership,
@@ -127,6 +129,15 @@ class OwnerBackend(Protocol):
 
         Returns:
             The memberships.
+        """
+        ...
+
+    def customers(self, account: str, slug: str) -> CustomerList:
+        """List the people who have booked with the business.
+
+        Args:
+            account: The account.
+            slug: Business slug.
         """
         ...
 
@@ -743,6 +754,38 @@ class TopServiceOut(BaseModel):
 
     name: str
     bookings: int
+
+
+class CustomerOut(BaseModel):
+    """One person who has booked with the business.
+
+    Attributes:
+        name: Their name as last given.
+        email: Their email address.
+        phone: Their phone number as last given, or ``None``.
+        bookings: Their confirmed appointments, past and coming.
+        last_appointment: When their latest finished appointment started, or ``None``.
+        next_appointment: When their next appointment starts, or ``None``.
+    """
+
+    name: str
+    email: str
+    phone: str | None
+    bookings: int
+    last_appointment: datetime | None
+    next_appointment: datetime | None
+
+
+class CustomersOut(BaseModel):
+    """The business's customers.
+
+    Attributes:
+        customers: Those with the latest appointment dates first.
+        more: Whether there are others that are not listed.
+    """
+
+    customers: list[CustomerOut]
+    more: bool
 
 
 class DayCountOut(BaseModel):
@@ -2026,6 +2069,20 @@ def build_router(
         """
         found = answer(lambda: service().period_figures(who, business, weeks))
         return PeriodFiguresOut(**found.model_dump())
+
+    @router.get("/businesses/{business}/customers", response_model=CustomersOut)
+    def customers(who: Account, business: Slug) -> CustomersOut:
+        """List the people who have booked with the business. Owner only.
+
+        Args:
+            who: The verified account.
+            business: Business slug.
+
+        Returns:
+            The customers.
+        """
+        found = answer(lambda: service().customers(who, business))
+        return CustomersOut(**found.model_dump())
 
     @router.get("/businesses/{business}/bookings/{reference}", response_model=OwnerBookingOut)
     def booking(

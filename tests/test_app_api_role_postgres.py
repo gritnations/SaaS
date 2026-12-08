@@ -219,6 +219,7 @@ def test_the_service_code_works_end_to_end_as_the_limited_role(world: World) -> 
         _, listed = owners.bookings(owner, slug, day, 1)  # type: ignore[arg-type]
         assert owners.week_figures(owner, slug).week_start.weekday() == 0
         assert owners.period_figures(owner, slug, 52).first_day.weekday() == 0
+        assert {c.email for c in owners.customers(owner, slug).customers} == {"pat@example.com", "sam@example.com"}
         assert second.reference in {b.reference for b in listed}
         owners.cancel_booking(owner, slug, second.reference)
         owners.update_settings(owner, slug, SettingsChanges(window_days=20))

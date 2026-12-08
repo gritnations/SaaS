@@ -654,3 +654,60 @@ def test_period_figures_count_busy_times_by_the_local_clock(pair: Pair) -> None:
         (10, True, 1),
         (11, True, 0),
     ]
+
+
+def test_customers_are_one_per_email_address_of_this_business(pair: Pair) -> None:
+    """Capitals make no second customer, the latest booking names them, and unpaid holds make nobody a customer."""
+    rows = [
+        # (email, name, phone, status, UTC start, made on)
+        ("Pat@Example.com", "Pat Old", "07000 000001", "confirmed", "2026-10-05 10:00", "2026-10-01"),
+        ("pat@example.com", "Pat New", None, "confirmed", "2026-11-20 10:00", "2026-10-02"),
+        ("pat@example.com", "Pat New", None, "cancelled", "2026-10-06 10:00", "2026-10-02"),
+        ("kim@example.com", "Kim", None, "cancelled", "2026-10-07 10:00", "2026-10-03"),
+        ("hold@example.com", "Hold", None, "pending_payment", "2026-12-01 10:00", "2026-10-04"),
+    ]
+    with pair_database() as connection:
+        ids: Any = connection.execute(
+            "SELECT b.id, s.id FROM businesses b JOIN services s ON s.business_id = b.id WHERE b.slug = %s",
+            (pair.a,),
+        ).fetchone()
+        for number, (email, name, phone, status, start, made) in enumerate(rows):
+            starts_at = datetime.fromisoformat(start).replace(tzinfo=UTC)
+            ends_at = starts_at + timedelta(minutes=30)
+            cancelled = status == "cancelled"
+            held = status == "pending_payment"
+            connection.execute(
+                "INSERT INTO bookings (business_id, service_id, reference, status, starts_at, ends_at, "
+                "blocked_until, price_minor, customer_name, customer_email, customer_phone, payment_status, "
+                "hold_expires_at, cancelled_at, cancelled_by, created_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, 0, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    *ids,
+                    f"CUST{number:06d}",
+                    status,
+                    starts_at,
+                    ends_at,
+                    ends_at,
+                    name,
+                    email,
+                    phone,
+                    "awaiting" if held else "not_required",
+                    datetime.now(UTC) + timedelta(hours=1) if held else None,
+                    starts_at if cancelled else None,
+                    "owner" if cancelled else None,
+                    datetime.fromisoformat(made).replace(tzinfo=UTC),
+                ),
+            )
+    found = pair.owners.customers(pair.owner_a, pair.a, datetime(2026, 10, 28, 12, tzinfo=UTC))
+    assert not found.more
+    assert [(c.name, c.email, c.phone, c.bookings) for c in found.customers] == [
+        ("Pat New", "pat@example.com", "07000 000001", 2),
+        ("Kim", "kim@example.com", None, 0),
+    ]
+    pat, kim = found.customers
+    assert pat.last_appointment == datetime(2026, 10, 5, 10, tzinfo=UTC)
+    assert pat.next_appointment == datetime(2026, 11, 20, 10, tzinfo=UTC)
+    assert (kim.last_appointment, kim.next_appointment) == (None, None)
+    assert pair.owners.customers(pair.owner_b, pair.b).customers == ()
+    with pytest.raises(NotFoundError):
+        pair.owners.customers(pair.owner_a, pair.b)

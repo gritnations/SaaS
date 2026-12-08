@@ -14,6 +14,7 @@ const TRIAL_DAYS = 14;
 const MENU = [
   ["today", "Today", "/app/"],
   ["bookings", "Bookings", "/app/bookings/"],
+  ["customers", "Customers", "/app/customers/"],
   ["services", "Services", "/app/services/"],
   ["hours", "Opening hours", "/app/hours/"],
   ["payments", "Payments", "/app/payments/"],
@@ -25,7 +26,7 @@ const MENU = [
 
 /** The sidebar's groups, in order: the everyday screens first, then those set up once. */
 const MENU_GROUPS = [
-  { title: "", keys: ["today", "bookings"] },
+  { title: "", keys: ["today", "bookings", "customers"] },
   { title: "Your business", keys: ["services", "hours", "look", "payments"] },
   { title: "Manage", keys: ["insights", "team", "settings"] },
 ];
@@ -34,7 +35,7 @@ const MENU_GROUPS = [
 const PHONE_MENU = ["today", "bookings", "services", "settings"];
 
 /** The pages the More tab stands for: it shows as current on each of them. */
-const MORE_PAGES = ["more", "hours", "payments", "look", "insights", "team", "plan", "account"];
+const MORE_PAGES = ["more", "customers", "hours", "payments", "look", "insights", "team", "plan", "account"];
 
 let session = null;
 

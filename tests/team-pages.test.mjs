@@ -21,6 +21,7 @@ import {
 const MENU = [
   ["today", "Today", "/app/"],
   ["bookings", "Bookings", "/app/bookings/"],
+  ["customers", "Customers", "/app/customers/"],
   ["services", "Services", "/app/services/"],
   ["hours", "Opening hours", "/app/hours/"],
   ["payments", "Payments", "/app/payments/"],
@@ -33,7 +34,7 @@ const MENU = [
 test("staff may open only the four looking screens and Your account", () => {
   assert.deepEqual(STAFF_PAGES, ["today", "bookings", "services", "hours", "account"]);
   for (const page of STAFF_PAGES) assert.equal(staffMayOpen(page), true, page);
-  for (const page of ["payments", "look", "insights", "team", "settings", "plan", "more", "", "setup"]) {
+  for (const page of ["customers", "payments", "look", "insights", "team", "settings", "plan", "more", "", "setup"]) {
     assert.equal(staffMayOpen(page), false, page);
   }
 });
@@ -48,7 +49,7 @@ test("a staff menu has no Payments, Page design, Team or Settings", () => {
 });
 
 const GROUPS = [
-  { title: "", keys: ["today", "bookings"] },
+  { title: "", keys: ["today", "bookings", "customers"] },
   { title: "Your business", keys: ["services", "hours", "look", "payments"] },
   { title: "Manage", keys: ["insights", "team", "settings"] },
 ];
@@ -57,7 +58,7 @@ const shape = (groups) => groups.map(({ title, items }) => [title, items.map(([k
 
 test("the owner sees every group, in order, with every screen", () => {
   assert.deepEqual(shape(groupMenu("owner", MENU, GROUPS)), [
-    ["", ["today", "bookings"]],
+    ["", ["today", "bookings", "customers"]],
     ["Your business", ["services", "hours", "look", "payments"]],
     ["Manage", ["insights", "team", "settings"]],
   ]);
