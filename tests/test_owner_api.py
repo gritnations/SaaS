@@ -19,6 +19,7 @@ from booking.availability import Slot
 from booking.owner import (
     ConflictError,
     Customer,
+    CustomerHistory,
     CustomerList,
     DayCount,
     HourCount,
@@ -206,6 +207,7 @@ class FakeOwners:
         """
         self._record("customers", account, slug)
         sam = Customer(
+            reference="ZA2JBN2C5B",
             name="Sam Customer",
             email="sam@example.com",
             phone=None,
@@ -214,6 +216,22 @@ class FakeOwners:
             next_appointment=None,
         )
         return CustomerList(customers=(sam,), more=False)
+
+    def customer(self, account: str, slug: str, reference: str) -> tuple[Business, CustomerHistory]:
+        """Return one fixed customer with one booking.
+
+        Args:
+            account: The account.
+            slug: Business slug.
+            reference: One of the customer's bookings.
+
+        Returns:
+            The business and the history.
+        """
+        self._record("customer", account, slug, reference)
+        business, item = self.booking_by_reference(account, slug, reference)
+        sam = self.customers(account, slug).customers[0]
+        return business, CustomerHistory(customer=sam, bookings=(item,), more=False)
 
     def period_figures(self, account: str, slug: str, weeks: int) -> PeriodFigures:
         """Return fixed figures.
@@ -652,6 +670,7 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
     ("get", "/owner/businesses/example/week-figures", None),
     ("get", "/owner/businesses/example/period-figures", None),
     ("get", "/owner/businesses/example/customers", None),
+    ("get", "/owner/businesses/example/customers/ZA2JBN2C5B", None),
     ("get", "/owner/businesses/example/bookings/ZA2JBN2C5B", None),
     ("post", "/owner/businesses/example/bookings/search", {"query": "Sam"}),
     ("get", "/owner/businesses/example/services", None),
@@ -1472,6 +1491,7 @@ def test_customers_are_returned_with_their_dates() -> None:
     assert response.json() == {
         "customers": [
             {
+                "reference": "ZA2JBN2C5B",
                 "name": "Sam Customer",
                 "email": "sam@example.com",
                 "phone": None,
@@ -1483,3 +1503,18 @@ def test_customers_are_returned_with_their_dates() -> None:
         "more": False,
     }
     assert owners.calls == [("customers", (ACCOUNT, "example"))]
+
+
+def test_one_customer_is_returned_with_their_bookings() -> None:
+    """A customer's page holds the customer, the currency and their bookings, and refuses a malformed reference."""
+    owners = FakeOwners()
+    client = signed_in(owners)
+    response = client.get("/owner/businesses/example/customers/ZA2JBN2C5B", headers=GOOD)
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"customer", "currency", "bookings", "more"}
+    assert body["customer"]["email"] == "sam@example.com"
+    assert len(body["currency"]) == 3 and body["more"] is False
+    assert [b["reference"] for b in body["bookings"]] == ["ZA2JBN2C5B"]
+    assert owners.calls[0] == ("customer", (ACCOUNT, "example", "ZA2JBN2C5B"))
+    assert client.get("/owner/businesses/example/customers/sam@example.com", headers=GOOD).status_code == 422

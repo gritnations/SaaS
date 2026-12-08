@@ -18,13 +18,17 @@ function row(customer, timeZone) {
     "li",
     {},
     el(
-      "div",
-      {},
-      el("strong", {}, customer.name),
-      el("span", {}, customer.email),
-      customer.phone ? el("span", {}, customer.phone) : null,
+      "a",
+      { href: `/app/customer/#${customer.reference}` },
+      el(
+        "div",
+        {},
+        el("strong", {}, customer.name),
+        el("span", {}, customer.email),
+        customer.phone ? el("span", {}, customer.phone) : null,
+      ),
+      el("div", {}, ...customerDates(customer, timeZone).map((line) => el("span", {}, line))),
     ),
-    el("div", {}, ...customerDates(customer, timeZone).map((line) => el("span", {}, line))),
   );
 }
 

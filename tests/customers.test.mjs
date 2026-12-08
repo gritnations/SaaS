@@ -6,9 +6,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { customerCount, customerDates, customerList } from "../site/assets/customers-model.js";
+import {
+  bookingDay,
+  customerCount,
+  customerDates,
+  customerHistory,
+  customerList,
+} from "../site/assets/customers-model.js";
 
 const sam = {
+  reference: "ABCDE23456",
   name: "Sam",
   email: "sam@example.com",
   phone: null,
@@ -20,7 +27,15 @@ const sam = {
 test("a complete list is read field by field", () => {
   assert.deepEqual(customerList({ customers: [sam], more: false }), {
     customers: [
-      { name: "Sam", email: "sam@example.com", phone: null, bookings: 2, last: sam.last_appointment, next: null },
+      {
+        reference: "ABCDE23456",
+        name: "Sam",
+        email: "sam@example.com",
+        phone: null,
+        bookings: 2,
+        last: sam.last_appointment,
+        next: null,
+      },
     ],
     more: false,
   });
@@ -48,4 +63,49 @@ test("the count line says when the list is cut short", () => {
   assert.equal(customerCount(1, false), "1 customer");
   assert.equal(customerCount(0, false), "0 customers");
   assert.equal(customerCount(200, true), "The 200 with the latest appointment dates");
+});
+
+const booking = {
+  reference: "ABCDE23456",
+  status: "confirmed",
+  service_name: "Consultation",
+  label: "10:00 to 10:30 am",
+  date: "2026-12-10",
+  ends_at: "2026-12-10T10:30:00Z",
+  price_minor: 0,
+  payment_status: "not_required",
+};
+
+test("a customer's page parts coming appointments from the rest", () => {
+  const now = Date.parse("2026-12-08T12:00:00Z");
+  const later = { ...booking, reference: "LATER23456", date: "2026-12-20", ends_at: "2026-12-20T10:30:00Z" };
+  const dropped = { ...later, reference: "GONE234567", status: "cancelled" };
+  const past = { ...booking, reference: "PAST234567", date: "2026-11-01", ends_at: "2026-11-01T10:30:00Z" };
+  const page = customerHistory(
+    { customer: sam, currency: "GBP", bookings: [later, dropped, booking, past], more: false },
+    now,
+  );
+  assert.deepEqual(
+    page.coming.map((b) => b.reference),
+    ["ABCDE23456", "LATER23456"],
+  );
+  assert.deepEqual(
+    page.earlier.map((b) => b.reference),
+    ["GONE234567", "PAST234567"],
+  );
+});
+
+test("a customer's page with a wrong value shows nothing", () => {
+  const good = { customer: sam, currency: "GBP", bookings: [booking], more: false };
+  assert.ok(customerHistory(good, 0));
+  for (const field of Object.keys(booking)) {
+    assert.equal(customerHistory({ ...good, bookings: [{ ...booking, [field]: undefined }] }, 0), null, field);
+  }
+  assert.equal(customerHistory({ ...good, customer: { ...sam, reference: "a/b" } }, 0), null);
+  assert.equal(customerHistory({ ...good, currency: undefined }, 0), null);
+  assert.equal(customerHistory(null, 0), null);
+});
+
+test("a booking's date is read as written, whatever the device's time zone", () => {
+  assert.equal(bookingDay("2026-12-08"), "Tue, 8 Dec 2026");
 });

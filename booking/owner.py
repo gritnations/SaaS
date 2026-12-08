@@ -812,6 +812,7 @@ class Customer(BaseModel):
     """One person who has booked with a business, told apart by email address, ignoring capitals.
 
     Attributes:
+        reference: Their most recently made booking, which names them in an address without their email.
         name: The name on their most recently made booking.
         email: The address on that booking.
         phone: The phone number on the most recently made booking that has one, or ``None``.
@@ -822,6 +823,7 @@ class Customer(BaseModel):
 
     model_config = STRICT
 
+    reference: Reference
     name: str
     email: StoredEmail
     phone: str | None
@@ -844,18 +846,45 @@ class CustomerList(BaseModel):
     more: bool
 
 
-_CUSTOMERS = (
-    "SELECT (array_agg(customer_name ORDER BY created_at DESC, id))[1], "
+_CUSTOMER_ROWS = (
+    "SELECT (array_agg(reference ORDER BY created_at DESC, id))[1], "
+    "(array_agg(customer_name ORDER BY created_at DESC, id))[1], "
     "(array_agg(customer_email ORDER BY created_at DESC, id))[1], "
     "(array_agg(customer_phone ORDER BY created_at DESC, id) FILTER (WHERE customer_phone IS NOT NULL))[1], "
     "count(*) FILTER (WHERE status = 'confirmed'), "
     "max(starts_at) FILTER (WHERE status = 'confirmed' AND ends_at <= %(now)s), "
     "min(starts_at) FILTER (WHERE status = 'confirmed' AND ends_at > %(now)s) "
     "FROM bookings WHERE business_id = %(business)s AND status IN ('confirmed', 'cancelled') "
+)
+"""One row for each group of a business's confirmed and cancelled bookings. Unpaid holds make nobody a customer."""
+
+_CUSTOMERS = _CUSTOMER_ROWS + (
     "GROUP BY lower(customer_email) "
     "ORDER BY max(starts_at) FILTER (WHERE status = 'confirmed') DESC NULLS LAST, lower(customer_email) LIMIT %(limit)s"
 )
-"""Group a business's confirmed and cancelled bookings by email address. Unpaid holds make nobody a customer."""
+"""Every customer: the bookings grouped by email address."""
+
+_ONE_CUSTOMER = _CUSTOMER_ROWS + "AND lower(customer_email) = %(email)s GROUP BY lower(customer_email)"
+"""The customer with one email address, given in lower case."""
+
+MAX_CUSTOMER_BOOKINGS = 100
+"""How many of one customer's bookings are listed."""
+
+
+class CustomerHistory(BaseModel):
+    """One customer and their bookings.
+
+    Attributes:
+        customer: The customer, as in the list.
+        bookings: Up to :data:`MAX_CUSTOMER_BOOKINGS` confirmed and cancelled bookings, latest appointment first.
+        more: Whether there are older ones that are not listed.
+    """
+
+    model_config = STRICT
+
+    customer: Customer
+    bookings: tuple[OwnerBooking, ...]
+    more: bool
 
 
 class ReminderSettings(BaseModel):
@@ -1423,6 +1452,55 @@ class OwnerService:
         return CustomerList(
             customers=tuple(from_row(Customer, row) for row in rows[:MAX_CUSTOMERS]),
             more=len(rows) > MAX_CUSTOMERS,
+        )
+
+    def customer(
+        self, account: str, slug: str, reference: str, now: datetime | None = None
+    ) -> tuple[Business, CustomerHistory]:
+        """Show one customer and their bookings. Owner only.
+
+        The customer is whoever made the booking with this reference, so that no email address is part of a request
+        address.
+
+        Args:
+            account: The verified account identifier.
+            slug: The business's public identifier.
+            reference: One of the customer's confirmed or cancelled bookings, in any letter case.
+            now: The moment that parts past appointments from coming ones. ``None`` means the present.
+
+        Returns:
+            The business and the customer's history.
+
+        Raises:
+            NotFoundError: If the account does not manage the business, or the business has no confirmed or
+                cancelled booking with that reference.
+            PermissionDeniedError: If the account is a staff member.
+        """
+        with self._database.connection() as connection:
+            business = self._member_business(connection, account, slug)
+            found = connection.execute(
+                "SELECT lower(customer_email) FROM bookings WHERE business_id = %s AND reference = %s "
+                "AND status IN ('confirmed', 'cancelled')",
+                (business.id, reference.strip().upper()),
+            ).fetchone()
+            if found is None:
+                raise NotFoundError("Customer not found.")
+            email = str(found[0])
+            person: Any = connection.execute(
+                _ONE_CUSTOMER, {"business": business.id, "email": email, "now": now or datetime.now(UTC)}
+            ).fetchone()
+            rows = connection.execute(
+                f"SELECT {_BOOKING_COLUMNS} FROM bookings b JOIN services s ON s.id = b.service_id "
+                "WHERE b.business_id = %s AND lower(b.customer_email) = %s AND b.status IN ('confirmed', 'cancelled') "
+                "ORDER BY b.starts_at DESC, b.reference LIMIT %s",
+                (business.id, email, MAX_CUSTOMER_BOOKINGS + 1),
+            ).fetchall()
+        if person is None:
+            raise NotFoundError("Customer not found.")
+        return business, CustomerHistory(
+            customer=from_row(Customer, person),
+            bookings=tuple(from_row(OwnerBooking, row) for row in rows[:MAX_CUSTOMER_BOOKINGS]),
+            more=len(rows) > MAX_CUSTOMER_BOOKINGS,
         )
 
     def search_bookings(self, account: str, slug: str, query: str) -> tuple[Business, SearchResult]:
