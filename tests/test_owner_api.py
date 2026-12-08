@@ -682,6 +682,7 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
     ("get", "/owner/me", None),
     ("get", "/owner/businesses/example/bookings?start=2026-10-19", None),
     ("get", "/owner/businesses/example/week-figures", None),
+    ("get", "/owner/businesses/example/email-usage", None),
     ("get", "/owner/businesses/example/period-figures", None),
     ("get", "/owner/businesses/example/customers", None),
     ("get", "/owner/businesses/example/customers/ZA2JBN2C5B", None),
