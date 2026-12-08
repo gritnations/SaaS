@@ -1495,6 +1495,8 @@ class OwnerService:
                 "ORDER BY b.starts_at DESC, b.reference LIMIT %s",
                 (business.id, email, MAX_CUSTOMER_BOOKINGS + 1),
             ).fetchall()
+        if person is None:
+            raise NotFoundError("Customer not found.")
         return business, CustomerHistory(
             customer=from_row(Customer, person),
             bookings=tuple(from_row(OwnerBooking, row) for row in rows[:MAX_CUSTOMER_BOOKINGS]),
