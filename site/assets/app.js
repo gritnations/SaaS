@@ -2,6 +2,7 @@
 // All text reaches the page through textContent.
 
 import { mayAddBookings } from "./add-booking.js";
+import { limitBanner } from "./email-limit.js";
 import { addDays, clock, dateParts, el, fill, money, today } from "./gn.js";
 import { bookingChip, bookingLink, notice, owner, publicBusiness, startOwnerPage } from "./owner.js";
 import { hoursDone, servicesDone } from "./setup-model.js";
@@ -202,6 +203,15 @@ function showBookings() {
   fill(input("bk-list"), ...parts);
 }
 
+/** Warn the owner when this month's customer emails are running out. Silent if the count can't be read. */
+async function loadEmailLimit() {
+  const answer = await owner(`/businesses/${data.slug}/email-usage`);
+  const words = answer.status === 200 ? limitBanner(answer.data) : null;
+  if (!words) return;
+  input("email-limit").textContent = words;
+  input("email-limit").hidden = false;
+}
+
 /** Load and fill this week's figures. The server counts them; the owner only. */
 async function loadWeek() {
   const answer = await owner(`/businesses/${data.slug}/week-figures`);
@@ -302,6 +312,7 @@ async function start() {
   const monday = addDays(now, -weekday);
   const setupLoaded = data.staff ? Promise.resolve() : loadSetup();
   const weekLoaded = data.staff ? Promise.resolve() : loadWeek();
+  const limitLoaded = data.staff ? Promise.resolve() : loadEmailLimit();
   const bookings = await owner(`/businesses/${data.slug}/bookings?start=${monday}&days=14`);
   if (bookings.status === 200 && bookings.data && Array.isArray(bookings.data.bookings)) {
     data.zone = bookings.data.time_zone || data.zone;
@@ -310,7 +321,7 @@ async function start() {
   } else {
     showLoadFailure("Bookings couldn't load. Check your connection and try again.");
   }
-  await Promise.all([setupLoaded, weekLoaded]);
+  await Promise.all([setupLoaded, weekLoaded, limitLoaded]);
 }
 
 input("tab-upcoming").addEventListener("click", () => {

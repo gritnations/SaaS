@@ -59,6 +59,50 @@ class CapLimit(BaseModel):
     monthly_limit: int = Field(ge=0, le=1_000_000)
 
 
+class EmailUsage(BaseModel):
+    """What a business has used of this month's customer emails.
+
+    Attributes:
+        sent: Customer emails sent this calendar month (UTC).
+        limit: The month's limit, or ``None`` when its plan has no cap.
+        state: ``ok``, ``near`` from 80 percent, or ``reached`` once reminders are held back.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    sent: int = Field(ge=0)
+    limit: int | None
+    state: Literal["ok", "near", "reached"]
+
+
+_USAGE = (
+    "SELECT COALESCE((SELECT u.sent FROM email_usage u WHERE u.business_id = z.id "
+    "AND u.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date), 0), "
+    f"{LIMIT_SQL} FROM businesses z WHERE z.id = %s"
+)
+"""Read this month's count and the business's limit, changing nothing."""
+
+
+def read_usage(connection: Any, business_id: str) -> EmailUsage:
+    """Read what a business has used of this month's customer emails.
+
+    Args:
+        connection: An open database connection.
+        business_id: The business.
+
+    Returns:
+        The count, the limit and where the count stands against it.
+    """
+    row: Any = connection.execute(_USAGE, (business_id,)).fetchone()
+    sent, limit = int(row[0]), None if row[1] is None else int(row[1])
+    state: Literal["ok", "near", "reached"] = "ok"
+    if limit is not None and sent >= limit:
+        state = "reached"
+    elif limit is not None and sent * 100 >= limit * NEAR_PERCENT:
+        state = "near"
+    return EmailUsage(sent=sent, limit=limit, state=state)
+
+
 class CapService:
     """Reads and changes the caps, and counts sent emails."""
 

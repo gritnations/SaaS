@@ -149,6 +149,7 @@ def test_an_owner_cannot_reach_another_business(pair: Pair) -> None:
         lambda: pair.owners.bookings(owner, other, datetime.now(UTC).date(), 7),
         lambda: pair.owners.booking_by_reference(owner, other, pair.ref_b),
         lambda: pair.owners.week_figures(owner, other),
+        lambda: pair.owners.email_usage(owner, other),
         lambda: pair.owners.search_bookings(owner, other, pair.ref_b),
         lambda: pair.owners.services(owner, other),
         lambda: pair.owners.update_service(owner, other, "hour", ServiceChanges(active=False)),
@@ -369,6 +370,27 @@ def test_the_set_up_record_refuses_unusable_changes(changes: dict[str, Any]) -> 
     """A step cannot be taken back, cleared or given as another type."""
     with pytest.raises(ValueError):
         SetupChanges(**changes)
+
+
+def test_email_usage_reads_this_months_count_against_the_plans_cap(pair: Pair) -> None:
+    """Nothing sent reads as zero; 80 percent reads as near and the cap as reached; another business is not counted."""
+    first = pair.owners.email_usage(pair.owner_a, pair.a)
+    assert first.limit is not None and first.limit >= 5
+    for sent, state in ((0, "ok"), (first.limit * 4 // 5, "near"), (first.limit, "reached")):
+        with pair_database() as connection:
+            connection.execute(
+                "INSERT INTO email_usage (business_id, month, sent) "
+                "SELECT id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, %s FROM businesses WHERE slug = %s "
+                "ON CONFLICT (business_id, month) DO UPDATE SET sent = excluded.sent",
+                (sent, pair.a),
+            )
+        found = pair.owners.email_usage(pair.owner_a, pair.a)
+        assert (found.sent, found.state) == (sent, state)
+    assert pair.owners.email_usage(pair.owner_b, pair.b).state == "ok"
+    with pair_database() as connection:
+        connection.execute(
+            "DELETE FROM email_usage WHERE business_id = (SELECT id FROM businesses WHERE slug = %s)", (pair.a,)
+        )
 
 
 def test_week_figures_count_each_week_by_local_start(pair: Pair) -> None:

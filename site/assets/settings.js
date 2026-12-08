@@ -1,6 +1,7 @@
 // Owner Settings screen: booking rules, the meeting link and reminders. Business details are on the Your account
 // screen. All text reaches the page through textContent.
 
+import { limitBanner } from "./email-limit.js";
 import { notice, owner, startOwnerPage } from "./owner.js";
 import {
   EARLY_CHOICES,
@@ -106,11 +107,21 @@ async function save(event) {
   );
 }
 
+/** Warn the owner when this month's customer emails are running out. Silent if the count can't be read. */
+async function loadEmailLimit() {
+  const result = await owner(`/businesses/${slug}/email-usage`);
+  const words = result.status === 200 ? limitBanner(result.data) : null;
+  if (!words) return;
+  input("email-limit").textContent = words;
+  input("email-limit").hidden = false;
+}
+
 /** Start the page. */
 async function start() {
   const page = await startOwnerPage("settings");
   if (!page) return;
   slug = page.slug;
+  loadEmailLimit();
   const result = await owner(`/businesses/${slug}/settings`);
   if (result.status !== 200 || !result.data) {
     notice("settings-msg", "Your settings couldn't load. Refresh the page to try again.");
