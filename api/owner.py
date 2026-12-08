@@ -11,6 +11,7 @@ Routes:
     * ``GET /owner/businesses/{business}/period-figures``: the last 4, 13 or 52 complete weeks against the same
       number before them.
     * ``GET /owner/businesses/{business}/customers``: the people who have booked, built from their bookings.
+    * ``GET /owner/businesses/{business}/customers/{reference}``: one customer and their bookings.
     * ``GET /owner/businesses/{business}/bookings/{reference}``: one booking by reference.
     * ``POST /owner/businesses/{business}/bookings``: add a booking for a customer (phone or walk-in).
     * ``GET /owner/businesses/{business}/open-times``: the sessions the business may book a customer into.
@@ -52,6 +53,7 @@ from booking.owner import (
     PERIOD_WEEKS,
     REGION_PATTERN,
     ConflictError,
+    CustomerHistory,
     CustomerList,
     HoursBlock,
     InvalidChangeError,
@@ -141,6 +143,19 @@ class OwnerBackend(Protocol):
 
         Returns:
             The customers.
+        """
+        ...
+
+    def customer(self, account: str, slug: str, reference: str) -> tuple[Business, CustomerHistory]:
+        """See :meth:`booking.owner.OwnerService.customer`.
+
+        Args:
+            account: The account.
+            slug: Business slug.
+            reference: One of the customer's bookings.
+
+        Returns:
+            The business and the customer's history.
         """
         ...
 
@@ -763,6 +778,7 @@ class CustomerOut(BaseModel):
     """One person who has booked with the business.
 
     Attributes:
+        reference: Their most recently made booking, used to ask for their page.
         name: Their name as last given.
         email: Their email address.
         phone: Their phone number as last given, or ``None``.
@@ -771,6 +787,7 @@ class CustomerOut(BaseModel):
         next_appointment: When their next appointment starts, or ``None``.
     """
 
+    reference: str
     name: str
     email: str
     phone: str | None
@@ -788,6 +805,22 @@ class CustomersOut(BaseModel):
     """
 
     customers: list[CustomerOut]
+    more: bool
+
+
+class CustomerHistoryOut(BaseModel):
+    """One customer and their bookings.
+
+    Attributes:
+        customer: The customer.
+        currency: The business's ISO 4217 currency code.
+        bookings: Confirmed and cancelled bookings, latest appointment first.
+        more: Whether there are older ones that are not listed.
+    """
+
+    customer: CustomerOut
+    currency: str
+    bookings: list[OwnerBookingOut]
     more: bool
 
 
@@ -2086,6 +2119,28 @@ def build_router(
         """
         found = answer(lambda: service().customers(who, business))
         return CustomersOut(**found.model_dump())
+
+    @router.get("/businesses/{business}/customers/{reference}", response_model=CustomerHistoryOut)
+    def customer(
+        who: Account, business: Slug, reference: Annotated[str, Path(pattern=r"^[A-Za-z0-9]{10}$")]
+    ) -> CustomerHistoryOut:
+        """Show one customer and their bookings. Owner only.
+
+        Args:
+            who: The verified account.
+            business: Business slug.
+            reference: One of the customer's bookings, any letter case.
+
+        Returns:
+            The customer and their bookings.
+        """
+        found, history = answer(lambda: service().customer(who, business, reference))
+        return CustomerHistoryOut(
+            customer=CustomerOut(**history.customer.model_dump()),
+            currency=found.currency,
+            bookings=[_booking_out(found, item) for item in history.bookings],
+            more=history.more,
+        )
 
     @router.get("/businesses/{business}/bookings/{reference}", response_model=OwnerBookingOut)
     def booking(

@@ -711,3 +711,17 @@ def test_customers_are_one_per_email_address_of_this_business(pair: Pair) -> Non
     assert [c.email for c in pair.owners.customers(pair.owner_b, pair.b).customers] == ["b@example.com"]
     with pytest.raises(NotFoundError):
         pair.owners.customers(pair.owner_a, pair.b)
+
+    # One customer: found by the reference the list gives, in either letter case, with all their bookings.
+    assert pat.reference in {"CUST000001", "CUST000002"}
+    business, history = pair.owners.customer(pair.owner_a, pair.a, "cust000000", datetime(2026, 10, 28, 12, tzinfo=UTC))
+    assert (business.slug, history.more, history.customer) == (pair.a, False, pat)
+    assert [b.reference for b in history.bookings] == ["CUST000001", "CUST000002", "CUST000000"]
+    for slug, owner, reference in [
+        (pair.a, pair.owner_a, "CUST000004"),  # an unpaid hold makes nobody a customer
+        (pair.a, pair.owner_a, pair.ref_b),  # another business's booking
+        (pair.b, pair.owner_a, pair.ref_b),  # another business altogether
+        (pair.b, pair.owner_b, "CUST000000"),
+    ]:
+        with pytest.raises(NotFoundError):
+            pair.owners.customer(owner, slug, reference)

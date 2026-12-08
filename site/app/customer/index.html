@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https://*.supabase.co https://*.gritnations.co.uk; base-uri 'none'; form-action 'none'"
+    />
+    <title>Customer</title>
+    <link rel="stylesheet" href="/assets/gn.css" />
+    <link rel="stylesheet" href="/assets/app.css" />
+    <script type="module" src="/assets/customer.js"></script>
+  </head>
+  <body class="app">
+    <aside class="side" id="side" aria-label="Main menu"></aside>
+    <main class="main">
+      <header class="head">
+        <div>
+          <span class="muted small" id="head-sub">&nbsp;</span>
+          <h1 id="head-title">Customer</h1>
+        </div>
+      </header>
+      <p><a class="small" href="/app/customers/">All customers</a></p>
+      <p class="notice warn" id="app-msg" role="alert" hidden></p>
+
+      <div class="cust-page" id="cu-page" hidden>
+        <section class="panel" aria-labelledby="contact-h">
+          <h2 id="contact-h">Contact</h2>
+          <p id="cu-contact"></p>
+        </section>
+        <section class="panel" aria-labelledby="coming-h">
+          <h2 id="coming-h">Coming appointments</h2>
+          <ul class="cust-list" id="cu-coming"></ul>
+        </section>
+        <section class="panel" aria-labelledby="earlier-h">
+          <h2 id="earlier-h">Past and cancelled</h2>
+          <ul class="cust-list" id="cu-earlier"></ul>
+          <p class="small muted" id="cu-more" hidden>Only the latest 100 bookings are listed.</p>
+        </section>
+      </div>
+    </main>
+    <nav class="bottom-nav" id="bottom" aria-label="Main menu"></nav>
+  </body>
+</html>
