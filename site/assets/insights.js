@@ -1,11 +1,12 @@
 // Owner Insights screen: the last 4, 13 or 52 complete weeks against the same number before. The server counts them.
 
 import { el, fill, money } from "./gn.js";
-import { PERIODS, periodComparison, periodDates, periodFigures } from "./insights-model.js";
+import { busyRows, PERIODS, periodComparison, periodDates, periodFigures } from "./insights-model.js";
 import { notice, owner, publicBusiness, startOwnerPage } from "./owner.js";
 
 const byId = (id) => document.getElementById(id);
 const VALUES = ["in-count", "in-paid", "in-venue", "in-cancelled", "in-returning"];
+const LISTS = ["in-top", "in-busy"];
 let slug = "";
 let currency = "GBP";
 let wanted = PERIODS[0];
@@ -23,10 +24,10 @@ function total(minor) {
 /**
  * Clear the figures, so that one period's numbers never sit under another's name. The two text lines keep a
  * non-breaking space, so that they keep their height and nothing on the page moves while the next period loads.
- * The services list is hidden rather than emptied for the same reason.
+ * The two lists are hidden rather than emptied for the same reason.
  */
 function clear() {
-  byId("in-top").classList.add("waiting");
+  for (const id of LISTS) byId(id).classList.add("waiting");
   for (const id of VALUES) byId(id).textContent = "–";
   byId("in-compare").textContent = " ";
   byId("head-sub").textContent = " ";
@@ -50,6 +51,19 @@ function showTop(services) {
 }
 
 /**
+ * Show the period's busiest and quietest days and times.
+ * @param {[string, string][]} rows Label and value; empty when the period had no bookings.
+ */
+function showBusy(rows) {
+  const items = rows.map(([label, value]) => el("li", {}, el("span", {}, label), el("strong", {}, value)));
+  fill(
+    byId("in-busy"),
+    ...(items.length ? items : [el("li", { class: "muted small" }, "No bookings in this period.")]),
+  );
+  byId("in-busy").classList.remove("waiting");
+}
+
+/**
  * Load and show one period.
  * @param {number} weeks The period's length.
  */
@@ -63,8 +77,10 @@ async function load(weeks) {
   if (weeks !== wanted) return;
   const found = answer.status === 200 ? periodFigures(answer.data) : null;
   if (!found || found.weeks !== weeks) {
-    fill(byId("in-top"), el("li", {}, "–"));
-    byId("in-top").classList.remove("waiting");
+    for (const id of LISTS) {
+      fill(byId(id), el("li", {}, "–"));
+      byId(id).classList.remove("waiting");
+    }
     notice("app-msg", "These figures couldn't load. Choose the period again to retry.");
     return;
   }
@@ -76,6 +92,7 @@ async function load(weeks) {
   byId("in-cancelled").textContent = String(found.cancelled);
   byId("in-returning").textContent = String(found.returning);
   showTop(found.topServices);
+  showBusy(busyRows(found.days, found.hours));
 }
 
 /** Start the page. */

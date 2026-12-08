@@ -13,7 +13,7 @@ Customer details leave the database only through this module, and only to a memb
 import logging
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
@@ -662,6 +662,38 @@ class TopService(BaseModel):
     bookings: int
 
 
+class DayCount(BaseModel):
+    """One weekday's confirmed appointments in a period.
+
+    Attributes:
+        weekday: 0 = Sunday ... 6 = Saturday, matching the stored working hours.
+        open: Whether the business has working hours on that weekday now.
+        bookings: Confirmed appointments that start on it, in the business's time zone.
+    """
+
+    model_config = STRICT
+
+    weekday: int
+    open: bool
+    bookings: int
+
+
+class HourCount(BaseModel):
+    """The confirmed appointments that start within one hour of the day, over a period.
+
+    Attributes:
+        hour: 0 to 23, in the business's time zone. 10 means from 10:00 up to 11:00.
+        open: Whether a working block covers the whole hour on at least one weekday now.
+        bookings: Confirmed appointments that start in it.
+    """
+
+    model_config = STRICT
+
+    hour: int
+    open: bool
+    bookings: int
+
+
 class PeriodFigures(BaseModel):
     """A business's figures for a run of complete weeks, in its time zone, by when each appointment starts.
 
@@ -678,6 +710,9 @@ class PeriodFigures(BaseModel):
             told apart by email address, ignoring capitals.
         top_services: Up to :data:`TOP_SERVICES` services with the most confirmed appointments in the period, most
             first; equal counts are in name order. A service since switched off is still listed.
+        by_weekday: All seven weekdays, Sunday first, with their confirmed appointments.
+        by_hour: The hours of the day that the business is open for or that had a confirmed appointment, earliest
+            first. "Open" is by today's working hours, not those of the period, and ignores time off.
     """
 
     model_config = STRICT
@@ -692,6 +727,8 @@ class PeriodFigures(BaseModel):
     due_at_venue_minor: int
     returning_customers: int
     top_services: tuple[TopService, ...]
+    by_weekday: tuple[DayCount, ...]
+    by_hour: tuple[HourCount, ...]
 
 
 _WEEK_FIGURES = (
@@ -726,6 +763,45 @@ _TOP_SERVICES = (
     "GROUP BY s.id, s.name ORDER BY count(*) DESC, s.name, s.id LIMIT %(limit)s"
 )
 """Count the period's confirmed appointments by service and keep the most booked."""
+
+_BUSY_TIMES = (
+    "SELECT EXTRACT(DOW FROM b.local)::int, EXTRACT(HOUR FROM b.local)::int, count(*) "
+    "FROM (SELECT starts_at AT TIME ZONE %(zone)s AS local FROM bookings "
+    "WHERE business_id = %(business)s AND status = 'confirmed' "
+    "AND starts_at >= %(monday)s AND starts_at < %(next)s) AS b GROUP BY 1, 2"
+)
+"""Count the period's confirmed appointments by local weekday (0 = Sunday) and local start hour."""
+
+
+def busy_times(
+    counts: Sequence[tuple[int, int, int]], blocks: Sequence[tuple[int, time, time]]
+) -> tuple[tuple[DayCount, ...], tuple[HourCount, ...]]:
+    """Add the counts up by weekday and by hour, and mark which of each the business is open for.
+
+    Args:
+        counts: Rows of weekday, start hour and number of appointments.
+        blocks: The working blocks as weekday, start and end.
+
+    Returns:
+        All seven weekdays, then the hours that are open or had an appointment.
+    """
+    days = [0] * 7
+    hours: dict[int, int] = {}
+    for weekday, hour, bookings in counts:
+        days[weekday] += bookings
+        hours[hour] = hours.get(hour, 0) + bookings
+    open_days = {weekday for weekday, _, _ in blocks}
+    open_hours: set[int] = set()
+    for _, start, end in blocks:
+        # Only hours that lie wholly inside a block: a half hour at either end is not a fair "quietest".
+        open_hours.update(range((start.hour * 60 + start.minute + 59) // 60, (end.hour * 60 + end.minute) // 60))
+    return (
+        tuple(DayCount(weekday=day, open=day in open_days, bookings=days[day]) for day in range(7)),
+        tuple(
+            HourCount(hour=hour, open=hour in open_hours, bookings=hours.get(hour, 0))
+            for hour in sorted(open_hours | hours.keys())
+        ),
+    )
 
 
 class ReminderSettings(BaseModel):
@@ -1220,6 +1296,11 @@ class OwnerService:
             row: Any = connection.execute(_WEEK_FIGURES, bounds).fetchone()
             returning: Any = connection.execute(_RETURNING_CUSTOMERS, bounds).fetchone()
             top = connection.execute(_TOP_SERVICES, {**bounds, "limit": TOP_SERVICES}).fetchall()
+            counts: Any = connection.execute(_BUSY_TIMES, {**bounds, "zone": zone.key}).fetchall()
+            blocks: Any = connection.execute(
+                "SELECT weekday, start_time, end_time FROM weekly_hours WHERE business_id = %s", (business.id,)
+            ).fetchall()
+        by_weekday, by_hour = busy_times(counts, blocks)
         return PeriodFigures(
             weeks=weeks,
             first_day=start,
@@ -1231,6 +1312,8 @@ class OwnerService:
             due_at_venue_minor=row[4],
             returning_customers=returning[0],
             top_services=tuple(from_row(TopService, row) for row in top),
+            by_weekday=by_weekday,
+            by_hour=by_hour,
         )
 
     def booking_by_reference(self, account: str, slug: str, reference: str) -> tuple[Business, OwnerBooking]:
