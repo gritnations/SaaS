@@ -1,6 +1,6 @@
 // Owner Insights screen: the last 4, 13 or 52 complete weeks against the same number before. The server counts them.
 
-import { money } from "./gn.js";
+import { el, fill, money } from "./gn.js";
 import { PERIODS, periodComparison, periodDates, periodFigures } from "./insights-model.js";
 import { notice, owner, publicBusiness, startOwnerPage } from "./owner.js";
 
@@ -23,11 +23,30 @@ function total(minor) {
 /**
  * Clear the figures, so that one period's numbers never sit under another's name. The two text lines keep a
  * non-breaking space, so that they keep their height and nothing on the page moves while the next period loads.
+ * The services list is hidden rather than emptied for the same reason.
  */
 function clear() {
+  byId("in-top").classList.add("waiting");
   for (const id of VALUES) byId(id).textContent = "–";
   byId("in-compare").textContent = " ";
   byId("head-sub").textContent = " ";
+}
+
+/**
+ * List the period's most booked services.
+ * @param {{name: string, bookings: number}[]} services Most booked first.
+ */
+function showTop(services) {
+  const rows = services.map((service) =>
+    el(
+      "li",
+      {},
+      el("span", {}, service.name),
+      el("strong", {}, `${service.bookings} ${service.bookings === 1 ? "booking" : "bookings"}`),
+    ),
+  );
+  fill(byId("in-top"), ...(rows.length ? rows : [el("li", { class: "muted small" }, "No bookings in this period.")]));
+  byId("in-top").classList.remove("waiting");
 }
 
 /**
@@ -44,6 +63,8 @@ async function load(weeks) {
   if (weeks !== wanted) return;
   const found = answer.status === 200 ? periodFigures(answer.data) : null;
   if (!found || found.weeks !== weeks) {
+    fill(byId("in-top"), el("li", {}, "–"));
+    byId("in-top").classList.remove("waiting");
     notice("app-msg", "These figures couldn't load. Choose the period again to retry.");
     return;
   }
@@ -54,6 +75,7 @@ async function load(weeks) {
   byId("in-venue").textContent = total(found.payAtVenue);
   byId("in-cancelled").textContent = String(found.cancelled);
   byId("in-returning").textContent = String(found.returning);
+  showTop(found.topServices);
 }
 
 /** Start the page. */

@@ -640,6 +640,38 @@ body.app {
   padding: 12px 0 0;
 }
 
+.top-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.top-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.top-list li:first-child {
+  border-top: 0;
+}
+
+.top-list span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.top-list strong {
+  white-space: nowrap;
+}
+
+.top-list.waiting {
+  visibility: hidden;
+}
+
 .stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

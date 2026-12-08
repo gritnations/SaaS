@@ -733,6 +733,18 @@ def _period_weeks(value: int) -> int:
     return value
 
 
+class TopServiceOut(BaseModel):
+    """One of a period's most booked services.
+
+    Attributes:
+        name: The service's name.
+        bookings: Confirmed appointments for it in the period.
+    """
+
+    name: str
+    bookings: int
+
+
 class PeriodFiguresOut(BaseModel):
     """A run of complete weeks against the same number of weeks before it.
 
@@ -746,6 +758,7 @@ class PeriodFiguresOut(BaseModel):
         paid_online_minor: Paid online for the period's confirmed appointments, in minor units.
         due_at_venue_minor: To be paid at the venue for the period's confirmed appointments, in minor units.
         returning_customers: The period's customers who also had a confirmed appointment before it.
+        top_services: The services with the most confirmed appointments in the period, at most five, most first.
     """
 
     weeks: int
@@ -757,6 +770,7 @@ class PeriodFiguresOut(BaseModel):
     paid_online_minor: int
     due_at_venue_minor: int
     returning_customers: int
+    top_services: list[TopServiceOut]
 
 
 class WeekFiguresOut(BaseModel):

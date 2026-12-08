@@ -644,6 +644,24 @@ PERIOD_WEEKS = (4, 13, 52)
 """The period lengths, in complete weeks, that the longer figures can be read for."""
 
 
+TOP_SERVICES = 5
+"""How many of a period's most booked services are listed."""
+
+
+class TopService(BaseModel):
+    """One of a period's most booked services.
+
+    Attributes:
+        name: The service's name as it is now.
+        bookings: Confirmed appointments for it in the period.
+    """
+
+    model_config = STRICT
+
+    name: str
+    bookings: int
+
+
 class PeriodFigures(BaseModel):
     """A business's figures for a run of complete weeks, in its time zone, by when each appointment starts.
 
@@ -658,6 +676,8 @@ class PeriodFigures(BaseModel):
         due_at_venue_minor: The price of the period's confirmed appointments to be paid at the venue, in minor units.
         returning_customers: People with a confirmed appointment in the period who also had one before it,
             told apart by email address, ignoring capitals.
+        top_services: Up to :data:`TOP_SERVICES` services with the most confirmed appointments in the period, most
+            first; equal counts are in name order. A service since switched off is still listed.
     """
 
     model_config = STRICT
@@ -671,6 +691,7 @@ class PeriodFigures(BaseModel):
     paid_online_minor: int
     due_at_venue_minor: int
     returning_customers: int
+    top_services: tuple[TopService, ...]
 
 
 _WEEK_FIGURES = (
@@ -696,6 +717,15 @@ _RETURNING_CUSTOMERS = (
     "WHERE e.business_id = %(business)s AND e.status = 'confirmed' AND e.starts_at < %(monday)s)"
 )
 """Count the period's customers who had a confirmed appointment with the same business before the period."""
+
+_TOP_SERVICES = (
+    "SELECT s.name, count(*) FROM bookings b "
+    "JOIN services s ON s.business_id = b.business_id AND s.id = b.service_id "
+    "WHERE b.business_id = %(business)s AND b.status = 'confirmed' "
+    "AND b.starts_at >= %(monday)s AND b.starts_at < %(next)s "
+    "GROUP BY s.id, s.name ORDER BY count(*) DESC, s.name, s.id LIMIT %(limit)s"
+)
+"""Count the period's confirmed appointments by service and keep the most booked."""
 
 
 class ReminderSettings(BaseModel):
@@ -1189,6 +1219,7 @@ class OwnerService:
             }
             row: Any = connection.execute(_WEEK_FIGURES, bounds).fetchone()
             returning: Any = connection.execute(_RETURNING_CUSTOMERS, bounds).fetchone()
+            top = connection.execute(_TOP_SERVICES, {**bounds, "limit": TOP_SERVICES}).fetchall()
         return PeriodFigures(
             weeks=weeks,
             first_day=start,
@@ -1199,6 +1230,7 @@ class OwnerService:
             paid_online_minor=row[3],
             due_at_venue_minor=row[4],
             returning_customers=returning[0],
+            top_services=tuple(from_row(TopService, row) for row in top),
         )
 
     def booking_by_reference(self, account: str, slug: str, reference: str) -> tuple[Business, OwnerBooking]:

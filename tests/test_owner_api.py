@@ -37,6 +37,7 @@ from booking.owner import (
     SetupState,
     TimeOff,
     TooManyRequestsError,
+    TopService,
     WeekFigures,
 )
 from booking.service import (
@@ -211,6 +212,7 @@ class FakeOwners:
             paid_online_minor=9600,
             due_at_venue_minor=4800,
             returning_customers=11,
+            top_services=(TopService(name="Consultation", bookings=18), TopService(name="Review", bookings=12)),
         )
 
     def week_figures(self, account: str, slug: str) -> WeekFigures:
@@ -728,6 +730,7 @@ def test_period_figures_are_returned_as_numbers_only(query: str, weeks: int) -> 
         "paid_online_minor": 9600,
         "due_at_venue_minor": 4800,
         "returning_customers": 11,
+        "top_services": [{"name": "Consultation", "bookings": 18}, {"name": "Review", "bookings": 12}],
     }
     assert owners.calls == [("period_figures", (ACCOUNT, "example", weeks))]
 
