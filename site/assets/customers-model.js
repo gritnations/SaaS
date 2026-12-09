@@ -125,3 +125,17 @@ export function customerCount(listed, more) {
   if (more) return `The ${listed} with the latest appointment dates`;
   return `${listed} ${listed === 1 ? "customer" : "customers"}`;
 }
+
+/**
+ * What to tell the owner after a booking was added for a customer.
+ * @param {string} reference The new booking's reference.
+ * @param {boolean} link Whether the customer was sent a payment link.
+ * @param {boolean} refreshed Whether the page could reload the customer afterwards.
+ * @returns {string} The message. It always says the booking was added, even when the page could not refresh.
+ */
+export function addedMessage(reference, link, refreshed) {
+  const sent = link ? "The customer has been emailed a payment link." : "The customer has been emailed.";
+  return refreshed
+    ? `Added ${reference}. ${sent}`
+    : `Added ${reference}. ${sent} The page could not refresh, so reload it to see the booking.`;
+}
