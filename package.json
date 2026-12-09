@@ -14,5 +14,8 @@
     "eslint": "10.15.0",
     "markdownlint-cli2": "0.24.2",
     "prettier": "3.9.9"
+  },
+  "overrides": {
+    "katex": "0.19.1"
   }
 }
