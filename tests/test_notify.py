@@ -279,6 +279,22 @@ def test_a_refunded_late_payment_tells_the_customer_and_the_business() -> None:
     assert "<script>" not in customer.html and "<script>" not in owner.html
 
 
+@pytest.mark.parametrize(
+    ("currency", "amount"), [("GBP", "£15.00"), ("EUR", "€15.00"), ("USD", "$15.00"), ("SAR", "SAR 15.00")]
+)
+def test_a_refunded_late_payment_shows_the_amount_in_the_booking_currency(currency: str, amount: str) -> None:
+    """Both emails name the refunded amount in the currency it was charged in, never as pounds."""
+    late = replace(CANCELLED, kind="cancelled", payment_status="refunded", currency=currency)
+    found = dict(late_payment_messages(late, refunded=True))
+    assert f"Your card payment of {amount} has been refunded in full." in found["customer"].text
+    assert f"Their payment of {amount} was refunded in full" in found["owner"].text
+    failed = late_payment_messages(late, refunded=False)
+    assert f"The automatic refund of {amount} didn't go through" in failed[0][1].text
+    if currency != "GBP":
+        for message in (found["customer"], found["owner"], failed[0][1]):
+            assert "£" not in message.text
+
+
 def test_a_failed_late_refund_asks_only_the_business_to_refund_it() -> None:
     """When the refund did not go through the customer is not told it did; the business is asked to refund it."""
     late = replace(CANCELLED, kind="cancelled", payment_status="paid")
