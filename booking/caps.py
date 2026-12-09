@@ -66,6 +66,7 @@ class EmailUsage(BaseModel):
         sent: Customer emails sent this calendar month (UTC).
         limit: The month's limit, or ``None`` when its plan has no cap.
         state: ``ok``, ``near`` from 80 percent, or ``reached`` once reminders are held back.
+        held: Day reminders due now that are being held back by the limit. ``0`` unless the state is ``reached``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -73,7 +74,23 @@ class EmailUsage(BaseModel):
     sent: int = Field(ge=0)
     limit: int | None
     state: Literal["ok", "near", "reached"]
+    held: int = Field(default=0, ge=0)
 
+
+HELD_LEAD_HOURS = 24
+"""How long before the start the day reminder is due. Equals ``booking.reminders.REMINDER_LEAD`` (a test checks)."""
+
+HELD_MAX_ATTEMPTS = 3
+"""Equals ``booking.reminders.MAX_ATTEMPTS`` (a test checks)."""
+
+_HELD = (
+    "SELECT count(*) FROM bookings b JOIN businesses z ON z.id = b.business_id "
+    "WHERE b.business_id = %s AND z.reminder_day_enabled AND b.status = 'confirmed' AND b.starts_at > now() "
+    f"AND b.starts_at <= now() + interval '{HELD_LEAD_HOURS} hours' "
+    f"AND b.starts_at - interval '{HELD_LEAD_HOURS} hours' >= COALESCE(b.moved_at, b.created_at) "
+    f"AND b.reminder_starts_at IS DISTINCT FROM b.starts_at AND b.reminder_attempts < {HELD_MAX_ATTEMPTS}"
+)
+"""Count the day reminders that are due now and would be sent but for the limit. Reads only."""
 
 _USAGE = (
     "SELECT COALESCE((SELECT u.sent FROM email_usage u WHERE u.business_id = z.id "
@@ -100,7 +117,10 @@ def read_usage(connection: Any, business_id: str) -> EmailUsage:
         state = "reached"
     elif limit is not None and sent * 100 >= limit * NEAR_PERCENT:
         state = "near"
-    return EmailUsage(sent=sent, limit=limit, state=state)
+    held = 0
+    if state == "reached":
+        held = int(connection.execute(_HELD, (business_id,)).fetchone()[0])
+    return EmailUsage(sent=sent, limit=limit, state=state, held=held)
 
 
 class CapService:

@@ -781,7 +781,7 @@ def test_email_usage_is_returned_as_a_count_and_a_state() -> None:
     owners = FakeOwners()
     response = signed_in(owners).get("/owner/businesses/example/email-usage", headers=GOOD)
     assert response.status_code == 200
-    assert response.json() == {"sent": 80, "limit": 100, "state": "near"}
+    assert response.json() == {"sent": 80, "limit": 100, "state": "near", "held": 0}
     assert owners.calls == [("email_usage", (ACCOUNT, "example"))]
 
 

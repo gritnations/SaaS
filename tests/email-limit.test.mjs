@@ -21,6 +21,18 @@ test("at the limit it says reminders are paused and what still goes", () => {
   assert.match(words, /Confirmations and cancellations are still sent/);
 });
 
+test("at the limit it says how many reminders due now are held back, and nothing when none or unknown", () => {
+  const base = { sent: 100, limit: 100, state: "reached" };
+  assert.match(
+    limitBanner({ ...base, held: 1 }),
+    /paused until next month\. 1 reminder due now is being held back\. Confirmations/,
+  );
+  assert.match(limitBanner({ ...base, held: 4 }), /4 reminders due now are being held back\./);
+  for (const held of [0, undefined, -2, "3", 1.5]) {
+    assert.doesNotMatch(limitBanner({ ...base, held }), /held back/);
+  }
+});
+
 test("an answer that is not understood shows nothing", () => {
   for (const data of [null, {}, { sent: "80", limit: 100, state: "near" }, { sent: -1, limit: 100, state: "near" }]) {
     assert.equal(limitBanner(data), null);
