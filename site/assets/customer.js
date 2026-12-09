@@ -3,7 +3,7 @@
 
 import { addBookingForm } from "./add-booking.js";
 import { el, fill } from "./gn.js";
-import { bookingDay, customerDates, customerHistory } from "./customers-model.js";
+import { addedMessage, bookingDay, customerDates, customerHistory } from "./customers-model.js";
 import { bookingChip, notice, owner, startOwnerPage } from "./owner.js";
 
 /** An email made only of ordinary characters. Anything else is shown as text, never as a link, because a "?" or "&" could pre-fill a message when clicked. */
@@ -116,14 +116,8 @@ function bookAgain(page, found) {
         },
         onDone: async (reference, link) => {
           close();
-          if (!(await show(page))) return;
-          notice(
-            "app-msg",
-            link
-              ? `Added ${reference}. The customer has been emailed a payment link.`
-              : `Added ${reference}. The customer has been emailed.`,
-            true,
-          );
+          const refreshed = Boolean(await show(page));
+          notice("app-msg", addedMessage(reference, link, refreshed), refreshed);
           byId("app-msg").scrollIntoView({ block: "nearest" });
         },
       }),

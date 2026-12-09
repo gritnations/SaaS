@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  addedMessage,
   bookingDay,
   customerCount,
   customerDates,
@@ -108,4 +109,15 @@ test("a customer's page with a wrong value shows nothing", () => {
 
 test("a booking's date is read as written, whatever the device's time zone", () => {
   assert.equal(bookingDay("2026-12-08"), "Tue, 8 Dec 2026");
+});
+
+test("the added message says the booking was added even when the page could not refresh", () => {
+  assert.equal(addedMessage("ABCDE23456", false, true), "Added ABCDE23456. The customer has been emailed.");
+  assert.equal(
+    addedMessage("ABCDE23456", true, true),
+    "Added ABCDE23456. The customer has been emailed a payment link.",
+  );
+  const failed = addedMessage("ABCDE23456", false, false);
+  assert.ok(failed.startsWith("Added ABCDE23456. The customer has been emailed."));
+  assert.ok(failed.includes("reload"));
 });
