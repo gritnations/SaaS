@@ -979,6 +979,7 @@ class ServiceRecordOut(BaseModel):
         price_minor: Price in minor units.
         active: Whether customers can see and book it.
         sort_order: Display position.
+        online: Whether the service is held in an online meeting.
     """
 
     slug: str
@@ -987,6 +988,7 @@ class ServiceRecordOut(BaseModel):
     price_minor: int
     active: bool
     sort_order: int
+    online: bool
 
 
 class ServiceCreateBody(BaseModel):
@@ -999,6 +1001,7 @@ class ServiceCreateBody(BaseModel):
         price_minor: Price in minor units. Paid services cannot be booked until payments exist.
         active: Whether customers can see and book it.
         sort_order: Display position.
+        online: Whether the service is held in an online meeting.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1009,6 +1012,7 @@ class ServiceCreateBody(BaseModel):
     price_minor: Price = 0
     active: bool = True
     sort_order: SortOrder = 0
+    online: bool = False
 
 
 class ServiceUpdateBody(BaseModel):
@@ -1020,6 +1024,7 @@ class ServiceUpdateBody(BaseModel):
         price_minor: Price in minor units.
         active: Whether customers can see and book it.
         sort_order: Display position.
+        online: Whether the service is held in an online meeting.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1029,6 +1034,7 @@ class ServiceUpdateBody(BaseModel):
     price_minor: Price | None = None
     active: bool | None = None
     sort_order: SortOrder | None = None
+    online: bool | None = None
 
 
 class HoursBlockBody(BaseModel):
@@ -1685,6 +1691,7 @@ def _service_out(service: OwnerServiceRecord) -> ServiceRecordOut:
         price_minor=service.price_minor,
         active=service.active,
         sort_order=service.sort_order,
+        online=service.online,
     )
 
 
@@ -2238,6 +2245,7 @@ def build_router(
             price_minor=body.price_minor,
             active=body.active,
             sort_order=body.sort_order,
+            online=body.online,
         )
         return _service_out(answer(lambda: service().create_service(who, business, record)))
 
