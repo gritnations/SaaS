@@ -325,7 +325,7 @@ class Context(BaseModel):
         business_slug: The business's public identifier.
         time_zone: IANA time zone for showing times.
         contact_email: Where the business gets its emails, or ``None``.
-        meeting_link: The business's meeting link, or ``None``.
+        meeting_link: This booking's own meeting link, else the business's, or ``None``.
         reference: Booking reference.
         service_name: The booked service.
         starts_at: Start, aware.
@@ -1088,7 +1088,8 @@ def site_url_from_environment(environ: Mapping[str, str], name: str = SITE_URL_E
 
 
 _CONTEXT_QUERY = (
-    "SELECT b.business_id::text, z.name, z.slug, z.time_zone, z.contact_email, z.meeting_link, b.reference, s.name, "
+    "SELECT b.business_id::text, z.name, z.slug, z.time_zone, z.contact_email, "
+    "COALESCE(b.meeting_url, z.meeting_link), b.reference, s.name, "
     "b.starts_at, b.ends_at, b.customer_name, b.customer_email, b.customer_phone, b.customer_note, b.cancelled_by, "
     "b.move_count, b.payment_status, b.price_minor, z.currency, z.reminder_note, b.cancelled_by_name, "
     "b.created_by_name, EXISTS (SELECT 1 FROM business_members m WHERE m.business_id = b.business_id "
