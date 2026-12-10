@@ -949,6 +949,18 @@ def test_updating_a_service_sends_only_the_fields_given() -> None:
     assert owners.calls[0][1][3] == ServiceChanges(active=False)
 
 
+def test_the_online_switch_is_accepted_and_returned() -> None:
+    """A new service can start online, the switch can be changed, and the answers carry it."""
+    owners = FakeOwners()
+    client = signed_in(owners)
+    body = {"slug": "call", "name": "Call", "duration_minutes": 30, "online": True}
+    created = client.post("/owner/businesses/example/services", headers=GOOD, json=body)
+    assert created.status_code == 201 and created.json()["online"] is True
+    updated = client.patch("/owner/businesses/example/services/intro", headers=GOOD, json={"online": True})
+    assert updated.status_code == 200 and updated.json()["online"] is False  # the fake returns its fixed service
+    assert owners.calls[1][1][3] == ServiceChanges(online=True)
+
+
 @pytest.mark.parametrize(
     "block",
     [
