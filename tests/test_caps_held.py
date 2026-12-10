@@ -2,7 +2,7 @@
 
 What these tests establish: the count is asked for only once a business has reached its limit, its figure is passed
 through, and the hours and attempts the count uses are the ones the reminder run uses. What they do not establish:
-that the count's SQL returns the right rows, which needs a real database.
+that the count's SQL returns the right rows; ``test_reminders_postgres.py`` covers that on a real database.
 """
 
 from typing import Any
