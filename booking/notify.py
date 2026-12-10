@@ -429,6 +429,21 @@ def payment_row(context: Context) -> tuple[str, str] | None:
     return None
 
 
+def customer_refund_text(amount: str) -> str:
+    """Tell a customer their card payment was refunded, including when they paid in another currency.
+
+    Args:
+        amount: The booking's price, in the business's currency.
+
+    Returns:
+        The text of the customer's refund row.
+    """
+    return (
+        f"Your card payment of {amount} has been refunded in full. If you paid in another currency, you get back the "
+        "full amount you paid in that currency. How soon it shows on your statement depends on your bank."
+    )
+
+
 def refund_row(context: Context, for_business: bool) -> tuple[str, str] | None:
     """Describe a refund of the card payment, for a booking its customer cancelled.
 
@@ -445,10 +460,7 @@ def refund_row(context: Context, for_business: bool) -> tuple[str, str] | None:
     amount = f"{symbol}{context.price_minor / 100:.2f}"
     if for_business:
         return ("Refund", f"The customer's card payment of {amount} was refunded in full. Nothing more to do.")
-    return (
-        "Refund",
-        f"Your card payment of {amount} has been refunded in full. How soon it shows on your statement depends on your bank.",
-    )
+    return ("Refund", customer_refund_text(amount))
 
 
 def when_text(context: Context) -> str:
@@ -956,13 +968,7 @@ def late_payment_messages(context: Context, refunded: bool) -> list[tuple[str, M
             f"Hello {context.customer_name}, your payment for this booking with {context.business_name} arrived after "
             "the time was booked by someone else, so the booking couldn't be confirmed."
         )
-        customer_rows = rows + [
-            (
-                "Refund",
-                f"Your card payment of {amount} has been refunded in full. How soon it shows on your statement "
-                "depends on your bank.",
-            )
-        ]
+        customer_rows = rows + [("Refund", customer_refund_text(amount))]
         footer = f"To book another time, reply to this email to reach {sentence_end(context.business_name)}"
         found.append(
             (

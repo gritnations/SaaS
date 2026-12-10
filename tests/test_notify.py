@@ -30,6 +30,7 @@ from booking.notify import (
     site_url_from_environment,
     when_text,
 )
+from mail import Message
 
 
 def replace(context: Context, **changes: Any) -> Context:
@@ -203,11 +204,24 @@ def test_a_refunded_cancellation_tells_the_customer_the_card_payment_was_refunde
     assert "days" not in message.text.split("Refund", 1)[1]
 
 
+@pytest.mark.parametrize(
+    "message",
+    [customer_message(CANCELLED), dict(late_payment_messages(CANCELLED, refunded=True))["customer"]],
+    ids=["cancelled", "late-payment"],
+)
+def test_a_customer_refund_says_what_happens_to_a_payment_in_another_currency(message: Message) -> None:
+    """Both customer refund emails say a payment made in another currency comes back in full in that currency."""
+    expected = "If you paid in another currency, you get back the full amount you paid in that currency."
+    assert expected in message.text
+    assert expected in message.html
+
+
 def test_a_refunded_cancellation_tells_the_business_there_is_nothing_to_do() -> None:
     """The business's email says the refund was made, so it does not refund by hand."""
     message = owner_message(CANCELLED)
     assert message is not None
     assert "card payment of £15.00 was refunded in full" in message.text
+    assert "another currency" not in message.text
 
 
 @pytest.mark.parametrize(
