@@ -14,6 +14,9 @@ works with only the API role's privileges.
 For the earlier reminder: only a paid plan or a trial gets it; it follows the business's switch and timing; it is not
 sent once the booking is close to the 24-hour one; each reminder is claimed, retried and recorded separately; the
 business's note is in the email; and an owner cannot change the earlier reminder on a plan without it.
+
+For the monthly cap: the count of held-back reminders takes exactly the 24-hour reminders the run would send for
+that business once there is room again.
 """
 
 import os
@@ -31,7 +34,7 @@ from test_app_api_role_postgres import LimitedDatabase
 from test_manage_postgres import URL_ENV, RecordingMailer, World, book, world  # noqa: F401
 
 from booking import notify
-from booking.caps import CapService
+from booking.caps import CapService, read_usage
 from booking.notify import Notifier
 from booking.owner import (
     REMINDER_TESTS_PER_HOUR,
@@ -839,6 +842,81 @@ def test_reminders_stop_at_the_cap_but_other_emails_still_go(shop: Shop) -> None
     set_usage(shop, 50)
     shop.reminders.run()
     assert len(reminded(shop)) == 1 and usage(shop)[0] == 51
+
+
+def test_the_held_count_is_the_reminders_the_run_would_send(shop: Shop) -> None:
+    """At the limit the count takes exactly the reminders due now: the ones the run sends once there is room again."""
+    waiting = add(shop, 23 * HOUR)
+    tried_twice = add(shop, 21 * HOUR)
+    moved_in_time = add(shop, 19 * HOUR)
+    add(shop, 30 * HOUR)
+    add(shop, 17 * HOUR, booked_ago=2 * HOUR)
+    add(shop, 15 * HOUR, status="cancelled")
+    add(shop, 13 * HOUR, status="pending_payment")
+    add(shop, -2 * HOUR)
+    given_up = add(shop, 11 * HOUR)
+    reminded_already = add(shop, 9 * HOUR)
+    moved_late = add(shop, 7 * HOUR)
+    with shop.database.connection() as connection:
+        for change, booking in (
+            ("reminder_attempts = 2", tried_twice),
+            ("moved_at = now() - interval '2 days', reminder_starts_at = starts_at - interval '1 day'", moved_in_time),
+            (f"reminder_attempts = {MAX_ATTEMPTS}", given_up),
+            ("reminder_starts_at = starts_at, reminder_attempts = 1", reminded_already),
+            ("moved_at = now() - interval '1 hour'", moved_late),
+        ):
+            connection.execute(f"UPDATE bookings SET {change} WHERE id = %s", (booking,))
+    set_usage(shop, 100)
+    limited = LimitedDatabase(DatabaseSettings.from_env({"DATABASE_URL": os.environ[URL_ENV]}))
+    try:
+        with limited.connection() as connection:
+            assert read_usage(connection, shop.business_id).held == 3
+        set_business(shop, reminder_day_enabled=False)
+        with limited.connection() as connection:
+            assert read_usage(connection, shop.business_id).held == 0
+        set_business(shop, reminder_day_enabled=True)
+    finally:
+        limited.close()
+    set_usage(shop, 0)
+    shop.reminders.run()
+    with shop.database.connection() as connection:
+        sent = connection.execute(
+            "SELECT id::text FROM bookings WHERE business_id = %s AND reminder_sent_at IS NOT NULL", (shop.business_id,)
+        ).fetchall()
+    assert {row[0] for row in sent} == {waiting, tried_twice, moved_in_time}
+
+
+def test_the_held_count_leaves_out_other_businesses(shop: Shop) -> None:
+    """A due booking of another business is not part of this business's held count."""
+    add(shop, 23 * HOUR)
+    set_usage(shop, 100)
+    with shop.database.connection() as connection:
+        other = str(
+            connection.execute(
+                "INSERT INTO businesses (slug, name) VALUES (%s, 'Other') RETURNING id",
+                ("test-" + secrets.token_hex(6),),
+            ).fetchone()[
+                0
+            ]  # type: ignore[index]
+        )
+        service = str(
+            connection.execute(
+                "INSERT INTO services (business_id, slug, name, duration_minutes, price_minor) "
+                "VALUES (%s, 'hour', 'Hour', 60, 0) RETURNING id",
+                (other,),
+            ).fetchone()[
+                0
+            ]  # type: ignore[index]
+        )
+    try:
+        add(Shop(shop.database, shop.mailer, shop.reminders, other, service, shop.emails), 23 * HOUR)
+        with shop.database.connection() as connection:
+            assert read_usage(connection, shop.business_id).held == 1
+    finally:
+        with shop.database.connection() as connection:
+            for table in ("bookings", "services"):
+                connection.execute(f"DELETE FROM {table} WHERE business_id = %s", (other,))
+            connection.execute("DELETE FROM businesses WHERE id = %s", (other,))
 
 
 def test_a_cap_of_zero_holds_reminders_before_anything_has_been_sent(shop: Shop) -> None:
