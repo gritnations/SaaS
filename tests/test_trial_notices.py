@@ -64,6 +64,17 @@ def test_what_each_plan_includes_is_in_the_first_email() -> None:
     pro = trial_message(context("started")).text
     assert "Card payments" in starter and "website button" not in starter
     assert "website button" in pro
+    assert "team access" in pro and "team access" not in starter
+
+
+@pytest.mark.parametrize("kind", ["ending", "ended"])
+def test_only_a_pro_trial_is_told_that_team_access_switches_off(kind: TrialNotice) -> None:
+    """Staff accounts are part of Pro, so only its trial loses them; both trials lose the other two."""
+    starter = trial_message(context(kind, plan="starter", plan_name="Starter", price="£9")).text
+    pro = trial_message(context(kind)).text
+    assert "team access" in pro and "team access" not in starter
+    for text in (starter, pro):
+        assert "arlier reminder" in text and "your own page design" in text
 
 
 def test_the_button_is_left_out_without_an_owner_site() -> None:
