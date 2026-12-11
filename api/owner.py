@@ -40,6 +40,7 @@ from typing import Annotated, Any, Literal, Protocol, TypeVar
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
+from api import google as google_routes
 from api import team as team_routes
 from api.auth import TokenError, TokenVerifier
 from api.booking import PHONE_PATTERN, BookingBody, DayOut, IdempotencyKey, Slug, _slot_out
@@ -1916,6 +1917,7 @@ def build_router(
     billing: Callable[[], BillingBackend | None] = lambda: None,
     looks: Callable[[], LookBackend | None] = lambda: None,
     teams: Callable[[], TeamBackend | None] = lambda: None,
+    google: Callable[[], google_routes.GoogleBackend | None] = lambda: None,
 ) -> APIRouter:
     """Build the owner routes.
 
@@ -1926,6 +1928,7 @@ def build_router(
         billing: Returns the plan billing service, or ``None`` when paid plans cannot be billed.
         looks: Returns the booking page look service, or ``None`` when the database is not configured.
         teams: Returns the team service, or ``None`` when the database is not configured.
+        google: Returns the Google connection service, or ``None`` when the database is not configured.
 
     Returns:
         The router, to be included in the API.
@@ -1980,6 +1983,7 @@ def build_router(
             return None
 
     team_routes.add_owner_routes(router, account, account_email, teams)
+    google_routes.add_owner_routes(router, account, google)
 
     def service() -> OwnerBackend:
         """Get the owner service, or answer 503 when there is none.

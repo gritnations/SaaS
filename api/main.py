@@ -54,6 +54,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from api import google as google_routes
 from api import look as look_routes
 from api import manage as manage_routes
 from api import owner as owner_routes
@@ -64,6 +65,7 @@ from api.booking import build_router
 from api.metrics import Metrics
 from booking.billing import BillingBackend, BillingService
 from booking.caps import CapLimit, CapService
+from booking.google import GoogleConnectionService, google_from_environment
 from booking.links import PAGES_URL_ENV, CustomerLinks
 from booking.look import LookService
 from booking.manage import ManageService
@@ -336,6 +338,7 @@ def create_api(
     teams: team_routes.TeamBackend | None = None,
     trials: TrialBackend | None = None,
     caps: CapService | None = None,
+    google: google_routes.GoogleBackend | None = None,
 ) -> FastAPI:
     """Build the API application.
 
@@ -359,6 +362,8 @@ def create_api(
         teams: The team service. ``None`` means build it on a real database; without one the team routes answer 503.
         caps: The email cap service. ``None`` means build it on a real database. The routes exist only when
             ``PLATFORM_ADMIN_TOKEN`` is set.
+        google: The Google connection service. ``None`` means build it on a real database; without the Google
+            settings and ``PUBLIC_SITE_URL`` it reports that connecting is unavailable.
 
     Returns:
         The FastAPI application. The database boundary, or ``None``, is stored on
@@ -375,6 +380,7 @@ def create_api(
         booking.notify.NotifyConfigError: If ``PUBLIC_SITE_URL`` is set but invalid.
         api.alerts.AlertConfigError: If ``ALERT_EMAIL`` is set but is not an email address.
         payments.stripe.StripeConfigError: If the Stripe settings are incomplete, live or malformed.
+        booking.google.GoogleConfigError: If the Google settings are incomplete or a key is malformed.
     """
     env = os.environ if environ is None else environ
     environment = resolve_environment(env)
@@ -386,6 +392,7 @@ def create_api(
     if env.get(PAGES_URL_ENV, "").strip() and site_url_from_environment(env) is None:
         raise ApiConfigError(f"{PAGES_URL_ENV} needs {SITE_URL_ENV} to be set as well.")
     stripe_provider = stripe_from_environment(env)
+    google_setup = google_from_environment(env)
     registry = build_registry(environment, [stripe_provider] if stripe_provider is not None else None)
     probe = database if database is not None else database_from_environment(env)
     metrics = Metrics(API_VERSION)
@@ -425,12 +432,20 @@ def create_api(
             teams = TeamService(probe, notifier, site_url)
         if caps is None:
             caps = CapService(probe)
+        if google is None:
+            google = GoogleConnectionService(probe, google_setup, site_url)
     if verifier is None:
         verifier = verifier_from_environment(env)
     api.include_router(build_router(lambda: bookings))
     api.include_router(
         owner_routes.build_router(
-            lambda: verifier, lambda: owners, lambda: payments, lambda: billing, lambda: looks, lambda: teams
+            lambda: verifier,
+            lambda: owners,
+            lambda: payments,
+            lambda: billing,
+            lambda: looks,
+            lambda: teams,
+            lambda: google,
         )
     )
     api.include_router(look_routes.build_public_router(lambda: looks))
