@@ -7,7 +7,7 @@ import { addDays, clock, dateParts, el, fill, money, today } from "./gn.js";
 import { bookingChip, bookingLink, notice, owner, publicBusiness, startOwnerPage } from "./owner.js";
 import { hoursDone, servicesDone } from "./setup-model.js";
 import { saveSetup } from "./setup-save.js";
-import { comparison, returningLine, weekFigures } from "./week-model.js";
+import { comparison, weekFigures } from "./week-model.js";
 
 const input = (id) => document.getElementById(id);
 let tab = "upcoming";
@@ -33,7 +33,7 @@ function showHeader() {
     new Intl.DateTimeFormat("en-GB", { timeZone: data.zone, hour: "2-digit", hourCycle: "h23" }).format(new Date()),
   );
   input("head-title").textContent = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-  input("head-sub").textContent = dateParts(today(data.zone)).long;
+  input("head-sub").textContent = `${dateParts(today(data.zone)).long} · ${data.name}`;
   input("open-page").href = bookingLink(data.slug);
   document.title = `Today · ${data.name}`;
 }
@@ -223,7 +223,7 @@ async function loadWeek() {
   }
   input("st-count").textContent = String(week.bookings);
   input("st-compare").textContent = comparison(week.bookings, week.bookingsLastWeek);
-  input("st-returning").textContent = returningLine(week.returning);
+  input("st-returning").textContent = String(week.returning);
   input("st-paid").textContent = total(week.paidOnline);
   input("st-venue").textContent = `${total(week.dueAtVenue)} due at the venue`;
   input("st-cancelled").textContent = String(week.cancelled);
@@ -301,6 +301,7 @@ async function start() {
     input("setup").remove();
     input("setup-show").remove();
     document.querySelector(".col").remove();
+    document.querySelector(".today-week").remove();
     document.querySelector(".grid").classList.add("staff");
   } else {
     wireShare();

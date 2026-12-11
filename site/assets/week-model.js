@@ -37,13 +37,3 @@ export function comparison(now, before) {
   if (now === before) return "Same as last week";
   return `${Math.abs(now - before)} ${now > before ? "more" : "fewer"} than last week`;
 }
-
-/**
- * Say how many of this week's customers have been before.
- * @param {number} count Returning customers.
- * @returns {string} The line for the card.
- */
-export function returningLine(count) {
-  if (count === 0) return "No returning customers yet";
-  return `${count} returning ${count === 1 ? "customer" : "customers"}`;
-}

@@ -4,6 +4,7 @@
 import { auth } from "./auth.js";
 import { API_URL, BOOKING_URL } from "./config.js";
 import { el, fill, money } from "./gn.js";
+import { icon } from "./icons.js";
 import { groupMenu, menuFor, staffMayOpen } from "./team-model.js";
 
 const SESSION_KEY = "gn_owner_session";
@@ -26,7 +27,7 @@ const MENU = [
 
 /** The sidebar's groups, in order: the everyday screens first, then those set up once. */
 const MENU_GROUPS = [
-  { title: "", keys: ["today", "bookings", "customers"] },
+  { title: "Daily", keys: ["today", "bookings", "customers"] },
   { title: "Your business", keys: ["services", "hours", "look", "payments"] },
   { title: "Manage", keys: ["insights", "team", "settings"] },
 ];
@@ -219,10 +220,37 @@ export function describePlan(b) {
   return { name, note: "Thanks for being on a paid plan.", fraction: 1, trialLeft };
 }
 
+/** Whether the person has folded the side menu away. theme.js applies it before the page is drawn. */
+const MENU_KEY = "scheduler-menu";
+
 /**
- * Draw the sidebar and phone menu.
- * @param {string} current The key of the current page.
- * @param {object} b The business from /owner/me.
+ * Fold or unfold the side menu, and remember it.
+ * @param {HTMLButtonElement} button The Hide menu button.
+ * @param {boolean} closed Whether the menu is folded.
+ */
+function showMenu(button, closed) {
+  document.documentElement.dataset.sideMenu = closed ? "closed" : "open";
+  const words = closed ? "Expand menu" : "Hide menu";
+  button.setAttribute("aria-expanded", String(!closed));
+  button.querySelector(".label").textContent = words;
+  button.dataset.name = words;
+  // Folded, only the icons show, so each gets its name as a tooltip.
+  for (const item of document.querySelectorAll("#side [data-name]")) {
+    if (closed) item.title = item.dataset.name;
+    else item.removeAttribute("title");
+  }
+}
+
+/** @returns {HTMLElement} The Scheduler mark and name. */
+function platformMark() {
+  return el("span", { class: "platform" }, icon("mark"), el("span", { class: "label" }, "Scheduler"));
+}
+
+/**
+ * Build the side menu and the phone menu.
+ * Staff get only the screens they may open, with no plan or More links.
+ * @param {string} current The key of this page in the menu.
+ * @param {object} b The signed-in person's business.
  */
 function drawFrame(current, b) {
   const staff = b.role === "staff";
@@ -230,75 +258,94 @@ function drawFrame(current, b) {
   const link = (key, label, href) =>
     el(
       "a",
-      { href, class: key === current ? "on" : null, "aria-current": key === current ? "page" : null },
-      el("i", { "aria-hidden": "true" }),
-      label,
+      {
+        href,
+        class: key === current ? "on" : null,
+        "aria-current": key === current ? "page" : null,
+        "data-name": label,
+      },
+      icon(key),
+      el("span", { class: "label" }, label),
     );
   const onTrial = b.plan === "free" && plan.trialLeft > 0;
   const planLine = onTrial
     ? `${plan.name} · ${plan.trialLeft} ${plan.trialLeft === 1 ? "day" : "days"} left`
     : plan.name;
+  const badge = () =>
+    el("span", { class: "biz-badge", "aria-hidden": "true" }, (b.name.trim()[0] || "?").toUpperCase());
   const signOutButton = el(
     "button",
-    { type: "button", class: "signout" },
-    el("i", { "aria-hidden": "true" }),
-    "Sign out",
+    { type: "button", class: "signout", "data-name": "Sign out" },
+    icon("signout"),
+    el("span", { class: "label" }, "Sign out"),
   );
   signOutButton.addEventListener("click", signOut);
-  const accountLink = link("account", "Your account", "/app/account/");
   const planLink = link("plan", "Plan and billing", "/app/plan/");
   if (b.plan_status === "past_due") planLink.append(el("span", { class: "menu-flag" }, "Payment due"));
+  const heading = (title) => el("span", { class: "menu-group" }, el("span", { class: "label" }, title));
+  const collapse = el(
+    "button",
+    { type: "button", class: "collapse" },
+    icon("collapse"),
+    el("span", { class: "label" }),
+  );
   fill(
     document.getElementById("side"),
-    el("a", { class: "brand", href: "/app/" }, "GRIT", el("span", {}, "NATIONS")),
     el(
       "div",
-      { class: "biz" },
-      el("span", { class: "biz-badge", "aria-hidden": "true" }, (b.name.trim()[0] || "?").toUpperCase()),
-      el("span", { class: "biz-text" }, el("strong", {}, b.name), el("span", {}, staff ? "Staff" : planLine)),
+      { class: "biz", "data-name": b.name },
+      badge(),
+      el("span", { class: "biz-text label" }, el("strong", {}, b.name), el("span", {}, staff ? "Staff" : planLine)),
     ),
+    collapse,
     el(
       "nav",
       { class: "menu", "aria-label": "Main menu" },
       ...groupMenu(b.role, MENU, MENU_GROUPS).flatMap(({ title, items }) => [
-        title ? el("span", { class: "menu-group" }, title) : null,
+        heading(title),
         ...items.map(([key, label, href]) => link(key, label, href)),
       ]),
-    ),
-    el(
-      "nav",
-      { class: "menu account", "aria-label": "Your account" },
-      accountLink,
+      heading("Account"),
+      link("account", "Your account", "/app/account/"),
       staff ? null : planLink,
       signOutButton,
     ),
+    platformMark(),
   );
+  showMenu(collapse, document.documentElement.dataset.sideMenu === "closed");
+  collapse.addEventListener("click", () => {
+    const closed = document.documentElement.dataset.sideMenu !== "closed";
+    showMenu(collapse, closed);
+    try {
+      localStorage.setItem(MENU_KEY, closed ? "closed" : "open");
+    } catch {
+      // Storage unavailable: the choice lasts until the page closes.
+    }
+  });
+
+  // On a phone there is no side menu, so the business and the mark sit above the page.
+  const main = document.querySelector(".main");
+  if (main && !main.querySelector(".mobile-head")) {
+    main.prepend(
+      el(
+        "div",
+        { class: "mobile-head" },
+        el("span", { class: "mobile-biz" }, badge(), el("strong", {}, b.name)),
+        platformMark(),
+      ),
+    );
+  }
+
+  const tab = (key, label, href, on, here) =>
+    el("a", { href, class: on ? "on" : null, "aria-current": here ? "page" : null }, icon(key), label);
   fill(
     document.getElementById("bottom"),
     ...menuFor(b.role, MENU)
       .filter(([key]) => staff || PHONE_MENU.includes(key))
-      .map(([key, label, href]) =>
-        el("a", { href, class: key === current ? "on" : null, "aria-current": key === current ? "page" : null }, label),
-      ),
+      .map(([key, label, href]) => tab(key, label, href, key === current, key === current)),
     staff
-      ? el(
-          "a",
-          {
-            href: "/app/account/",
-            class: current === "account" ? "on" : null,
-            "aria-current": current === "account" ? "page" : null,
-          },
-          "Account",
-        )
-      : el(
-          "a",
-          {
-            href: "/app/more/",
-            class: MORE_PAGES.includes(current) ? "on" : null,
-            "aria-current": current === "more" ? "page" : null,
-          },
-          "More",
-        ),
+      ? tab("account", "Account", "/app/account/", current === "account", current === "account")
+      : tab("more", "More", "/app/more/", MORE_PAGES.includes(current), current === "more"),
   );
 }
 

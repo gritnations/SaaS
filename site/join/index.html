@@ -10,14 +10,16 @@
       content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https://*.supabase.co https://*.gritnations.co.uk; base-uri 'none'; form-action 'none'"
     />
     <title>Join a team</title>
+    <script src="/assets/theme.js"></script>
     <link rel="stylesheet" href="/assets/gn.css" />
-    <link rel="stylesheet" href="/assets/landing-motion.css" />
+    <link rel="stylesheet" href="/assets/app.css" />
     <link rel="stylesheet" href="/assets/signup.css" />
+    <link rel="stylesheet" href="/assets/auth.css" />
     <script type="module" src="/assets/join.js"></script>
   </head>
   <body class="signup">
-    <header class="signup-top">
-      <span class="brand">GRIT<span>NATIONS</span></span>
+    <header class="signup-top" data-theme-mount>
+      <span class="brand">Scheduler</span>
     </header>
 
     <main class="signup-main">
@@ -67,8 +69,23 @@
                 <label for="password">Choose a password</label>
                 <span class="pw-wrap">
                   <input id="password" type="password" autocomplete="new-password" minlength="8" required />
-                  <button type="button" class="pw-toggle" id="pw-toggle" aria-pressed="false" aria-controls="password">
-                    Show
+                  <button
+                    type="button"
+                    class="pw-eye"
+                    id="pw-toggle"
+                    aria-pressed="false"
+                    aria-controls="password"
+                    aria-label="Show password"
+                  >
+                    <svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                    <svg class="eye-shut" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+                      <circle cx="12" cy="12" r="3" />
+                      <path d="M4 4l16 16" />
+                    </svg>
                   </button>
                 </span>
                 <span class="hint"

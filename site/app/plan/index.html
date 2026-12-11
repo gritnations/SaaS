@@ -10,6 +10,7 @@
       content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https://*.supabase.co https://*.gritnations.co.uk; base-uri 'none'; form-action 'none'"
     />
     <title>Your plan</title>
+    <script src="/assets/theme.js"></script>
     <link rel="stylesheet" href="/assets/gn.css" />
     <link rel="stylesheet" href="/assets/app.css" />
     <script type="module" src="/assets/plan.js"></script>
@@ -48,12 +49,12 @@
       <section class="plans" id="plans" aria-label="Choose a plan" hidden>
         <div class="panel plan-choice">
           <h2>Starter</h2>
-          <p class="price"><strong>£9</strong> a month <span class="small muted">(test price)</span></p>
+          <p class="price"><strong data-plan-amount="starter">£9</strong> a month <span class="small muted" data-plan-label="starter">(test price)</span></p>
           <button class="btn" type="button" data-plan="starter">Choose Starter</button>
         </div>
         <div class="panel plan-choice">
           <h2>Pro</h2>
-          <p class="price"><strong>£29</strong> a month <span class="small muted">(test price)</span></p>
+          <p class="price"><strong data-plan-amount="pro">£29</strong> a month <span class="small muted" data-plan-label="pro">(test price)</span></p>
           <button class="btn ghost" type="button" data-plan="pro">Choose Pro</button>
         </div>
       </section>

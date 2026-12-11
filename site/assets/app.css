@@ -1,74 +1,287 @@
-/* Owner Today screen. Uses the tokens, buttons and chips from /assets/gn.css. */
+/* Owner screens. Layout and components come from /assets/gn.css; the colours, type and shapes below override it.
+   Only the owner pages load this file, so the customer booking pages keep their own look. */
+
+@font-face {
+  font-family: "Geist";
+  src: url("/assets/fonts/Geist-wght.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/assets/fonts/GeistMono-wght.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/* Light and dark colours. /assets/theme.js sets data-colour-mode. */
+:root {
+  color-scheme: light;
+  --bg: #f5f7fa;
+  --card: #ffffff;
+  --border: #d5dce6;
+  --fg: #1e2a38;
+  --fg-soft: #4f5c6d;
+  --solid: #1e2a38;
+  --on-solid: #ffffff;
+  --solid-hover: #2c5f8a;
+  --ok-fg: #2f5e4e;
+  --ok-bg: #e4f0ea;
+  --wait-fg: #7a5a1f;
+  --wait-bg: #f7eedc;
+}
+
+:root[data-colour-mode="dark"] {
+  color-scheme: dark;
+  --bg: #0c0c0c;
+  --card: #161616;
+  --border: #262626;
+  --fg: #ededed;
+  --fg-soft: #8a8a8a;
+  --solid: #ededed;
+  --on-solid: #0c0c0c;
+  --solid-hover: #d9d9d9;
+  --ok-fg: #8fd1a9;
+  --ok-bg: #1b2a22;
+  --wait-fg: #e8c56d;
+  --wait-bg: #2a2212;
+}
+
+/* The roles gn.css draws with. */
+:root {
+  --page-bg: var(--bg);
+  --glow: none;
+  --font: "Geist", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, Consolas, monospace;
+  --text: var(--fg);
+  --muted: var(--fg-soft);
+  --panel: var(--card);
+  --line: var(--border);
+  --line-strong: var(--border);
+  --edge: var(--border);
+  --edge-strong: var(--fg-soft);
+  --edge-ghost: var(--fg);
+  --edge-faint: var(--border);
+  --disabled-fg: var(--fg-soft);
+  --input-bg: var(--bg);
+  --radius: 12px;
+  --radius-lg: 20px;
+  --radius-btn: 999px;
+  --action: var(--solid);
+  --action-hover: var(--solid-hover);
+  --on-action: var(--on-solid);
+  --action-glow: transparent;
+  --action-glow-soft: transparent;
+  --select: var(--solid);
+  --on-select: var(--on-solid);
+  --on-select-sub: var(--on-solid);
+  --link: var(--fg);
+  --link-hover: var(--fg-soft);
+  --focus: var(--fg);
+  --focus-glow: color-mix(in srgb, var(--fg) 18%, transparent);
+  --card-bg: var(--card);
+  --card-fg: var(--fg);
+  --card-sub: var(--fg-soft);
+  --card-warn: var(--wait-fg);
+  --notice-bg: var(--card);
+  --tick-glow: color-mix(in srgb, var(--fg) 10%, transparent);
+  --hover-bg: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+
+h1,
+h2,
+h3 {
+  letter-spacing: -0.03em;
+}
+
+h2 {
+  font-weight: 600;
+}
+
+.btn {
+  font-weight: 500;
+}
+
+.panel {
+  padding: 24px;
+}
+
+.chip-btn {
+  border-color: var(--border);
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.chip-btn:hover {
+  border-color: var(--fg);
+}
+
+/* No all-capital labels. */
+.eyebrow {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+}
+
+.ref {
+  font-family: var(--mono);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.status-chip {
+  font-weight: 500;
+}
+
+.notice.warn {
+  border-color: var(--wait-fg);
+  background: var(--wait-bg);
+}
+
+.error {
+  color: var(--wait-fg);
+}
+
+.field input[aria-invalid="true"] {
+  border-color: var(--wait-fg);
+}
+
+/* The light and dark switch, added to each page header by theme.js. */
+.theme-switch {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 58px;
+  height: 32px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+/* A taller area to press than the switch looks. */
+.theme-switch::before {
+  content: "";
+  position: absolute;
+  inset: -7px 0;
+}
+
+.theme-switch:hover {
+  border-color: var(--fg);
+}
+
+.theme-switch i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--solid);
+  transition: transform 0.2s ease;
+}
+
+.theme-switch[aria-checked="true"] i {
+  transform: translateX(26px);
+}
+
+.theme-switch svg {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.theme-switch[aria-checked="false"] .sun,
+.theme-switch[aria-checked="true"] .moon {
+  color: var(--on-solid);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-switch i {
+    transition: none;
+  }
+}
 
 body.app {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-height: 100vh;
-  background-color: #0a1624;
-  background-image:
-    radial-gradient(ellipse 70% 420px at 50% -80px, rgba(19, 53, 90, 0.95), transparent),
-    radial-gradient(ellipse 40% 300px at 88% -60px, rgba(56, 86, 66, 0.35), transparent);
   font-size: 15px;
 }
 
 /* Sidebar */
 
-.side {
+.side,
+.mobile-head {
   display: none;
 }
 
-@media (min-width: 900px) {
-  body.app {
-    grid-template-columns: 240px minmax(0, 1fr);
-  }
-
-  .side {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-    padding: 20px 14px;
-    border-right: 1px solid var(--line);
-    position: sticky;
-    top: 0;
-    height: 100vh;
-  }
-
-  .bottom-nav {
-    display: none !important;
-  }
+.ico {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-.brand {
-  padding: 0 10px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  color: #ffffff;
-  text-decoration: none;
+.platform {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+  color: var(--fg);
 }
 
-.brand span {
-  color: var(--amber);
+.mark {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.mark rect {
+  fill: var(--fg);
+}
+
+.mark path {
+  stroke: var(--card);
+  stroke-width: 2;
+  stroke-linecap: round;
 }
 
 .biz {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
-  border-radius: var(--radius);
-  border: 1px solid var(--line);
-  background: var(--panel);
+  min-height: 44px;
+  padding: 0 8px;
 }
 
 .biz-badge {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   flex: 0 0 auto;
-  border-radius: 6px;
-  background: var(--mint);
-  color: var(--navy);
-  font-size: 13px;
-  font-weight: 800;
+  border-radius: 10px;
+  background: var(--solid);
+  color: var(--on-solid);
+  font-size: 14px;
+  font-weight: 600;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -94,97 +307,173 @@ body.app {
 }
 
 .menu {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 2px;
 }
 
-.menu a {
-  display: flex;
-  white-space: nowrap;
-  align-items: center;
-  gap: 10px;
-  height: 36px;
-  padding: 0 10px;
-  border-radius: 6px;
-  color: var(--muted);
-  text-decoration: none;
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.menu a:hover {
-  background: rgba(255, 255, 255, 0.04);
-  color: #ffffff;
-}
-
-.menu a i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-}
-
-.menu a.on {
-  background: rgba(255, 255, 255, 0.06);
-  color: #ffffff;
-  font-weight: 600;
-}
-
-.menu a.on i {
-  border: 0;
-  background: var(--mint);
-}
-
-.menu-group {
-  padding: 14px 10px 4px;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.menu.account {
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-
-.menu-flag {
-  margin-left: auto;
-  white-space: nowrap;
-  color: var(--amber, #e0aa55);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.signout {
+.menu a,
+.signout,
+.collapse {
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 36px;
-  padding: 0 10px;
+  gap: 12px;
+  flex: none;
+  min-height: 34px;
+  padding: 0 14px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 999px;
   background: transparent;
   color: var(--muted);
   font: inherit;
   font-size: 14px;
   font-weight: 500;
+  white-space: nowrap;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
 }
 
-.signout:hover {
-  background: rgba(255, 255, 255, 0.04);
-  color: #ffffff;
+.menu a:hover,
+.signout:hover,
+.collapse:hover {
+  background: var(--hover-bg);
+  color: var(--fg);
 }
 
-.signout i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.3);
+.menu a.on {
+  background: var(--solid);
+  color: var(--on-solid);
+}
+
+.menu-group {
+  margin-top: 4px;
+  padding: 8px 14px 4px;
+  border-top: 1px solid var(--line);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.menu-flag {
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--wait-fg);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.menu a.on .menu-flag {
+  color: inherit;
+}
+
+@media (min-width: 900px) {
+  body.app {
+    grid-template-columns: 256px minmax(0, 1fr);
+  }
+
+  .side {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px 12px;
+    margin: 16px 0 16px 16px;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    background: var(--card);
+    position: sticky;
+    top: 16px;
+    height: calc(100vh - 32px);
+    overflow: hidden;
+  }
+
+  /* The list scrolls on a short screen; the business above and the mark below stay put. */
+  .side .menu {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden auto;
+    scrollbar-width: thin;
+  }
+
+  .side > .platform {
+    padding: 12px 10px 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .bottom-nav {
+    display: none !important;
+  }
+
+  /* Folded: icons only. The words stay for screen readers. */
+  :root[data-side-menu="closed"] body.app {
+    grid-template-columns: 92px minmax(0, 1fr);
+  }
+
+  :root[data-side-menu="closed"] .side .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  :root[data-side-menu="closed"] .side .biz,
+  :root[data-side-menu="closed"] .side > .platform {
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  :root[data-side-menu="closed"] .side .menu a,
+  :root[data-side-menu="closed"] .side .signout,
+  :root[data-side-menu="closed"] .side .collapse {
+    position: relative;
+    justify-content: center;
+    padding: 0;
+  }
+
+  :root[data-side-menu="closed"] .side .menu-group {
+    padding: 4px 0 0;
+  }
+
+  :root[data-side-menu="closed"] .side .collapse .ico {
+    transform: scaleX(-1);
+  }
+
+  :root[data-side-menu="closed"] .side .menu-flag {
+    position: absolute;
+    top: 4px;
+    right: 12px;
+    width: 8px;
+    height: 8px;
+    overflow: hidden;
+    border-radius: 50%;
+    background: var(--wait-fg);
+    font-size: 0;
+  }
+}
+
+@media (max-width: 899.98px) {
+  .mobile-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .mobile-biz {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .mobile-biz strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+  }
 }
 
 /* Main column */
@@ -215,17 +504,20 @@ body.app {
 
 .head h1 {
   margin: 0;
-  font-size: clamp(24px, 4vw, 30px);
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
+  font-size: clamp(30px, 4.5vw, 46px);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.08;
+}
+
+.head > div:first-child {
+  margin-right: auto;
 }
 
 .btn.small {
   min-height: 38px;
   padding: 0 14px;
   font-size: 14px;
-  border-radius: 8px;
 }
 
 .panel h2 {
@@ -277,11 +569,11 @@ body.app {
 .segments i {
   height: 4px;
   border-radius: 100px;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--border);
 }
 
 .segments i.on {
-  background: var(--mint);
+  background: var(--solid);
 }
 
 .steps-grid {
@@ -306,26 +598,26 @@ body.app {
   padding: 12px;
   border-radius: 12px;
   border: 1px solid var(--line-strong);
-  background: rgba(255, 255, 255, 0.035);
-  color: #ffffff;
+  background: var(--bg);
+  color: var(--fg);
   text-decoration: none;
 }
 
 .step:hover {
-  border-color: rgba(255, 255, 255, 0.26);
-  color: #ffffff;
+  border-color: var(--fg);
+  color: var(--fg);
 }
 
 .step .st-tick {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  border: 1.5px solid rgba(255, 255, 255, 0.4);
+  border: 1.5px solid var(--fg-soft);
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .step strong {
@@ -348,8 +640,8 @@ body.app {
 
 .step.is-done .st-tick {
   border: 0;
-  background: var(--mint);
-  color: var(--navy);
+  background: var(--ok-bg);
+  color: var(--ok-fg);
 }
 
 /* The Team screen: one card for each staff member or invitation. */
@@ -360,7 +652,7 @@ body.app {
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--bg);
 }
 
 .team-card + .team-card {
@@ -389,6 +681,10 @@ body.app {
   /* 360 pixels keeps "Get button code" and the other paired buttons on one line. */
   .grid {
     grid-template-columns: minmax(0, 1fr) 360px;
+  }
+
+  .today-week {
+    grid-column: 1 / -1;
   }
 
   .grid.staff {
@@ -422,7 +718,7 @@ body.app {
   display: flex;
   gap: 4px;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: 999px;
   border: 1px solid var(--line);
 }
 
@@ -431,7 +727,7 @@ body.app {
   height: 44px;
   padding: 0 12px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 999px;
   background: transparent;
   color: var(--muted);
   font-size: 13px;
@@ -440,8 +736,8 @@ body.app {
 }
 
 .tabs button[aria-selected="true"] {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
+  background: var(--hover-bg);
+  color: var(--fg);
   font-weight: 600;
 }
 
@@ -452,13 +748,11 @@ body.app {
 }
 
 .day-label {
-  padding: 10px 20px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--amber);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 14px 20px 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
 }
 
 .bk-row {
@@ -467,12 +761,13 @@ body.app {
   gap: 6px 14px;
   align-items: center;
   padding: 12px 20px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--line);
 }
 
 .bk-row .bk-time {
-  font-size: 15px;
-  font-weight: 700;
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
@@ -522,24 +817,26 @@ body.app {
   height: 24px;
   padding: 0 10px;
   border-radius: 100px;
+  font-family: var(--mono);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
 }
 
 .chip.online {
-  background: var(--mint);
-  color: var(--navy);
+  background: var(--ok-bg);
+  color: var(--ok-fg);
 }
 
-.chip.venue {
-  border: 1px solid var(--amber);
-  color: var(--amber);
+.chip.venue,
+.chip.free {
+  border: 1px solid var(--border);
 }
 
-.chip.free,
+/* Amber is for a booking still waiting for its payment. */
 .chip.waiting {
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: var(--wait-bg);
+  color: var(--wait-fg);
 }
 
 .chip.cancelled {
@@ -577,9 +874,9 @@ body.app {
   gap: 8px;
   min-height: 40px;
   padding: 4px 6px 4px 12px;
-  border-radius: 8px;
+  border-radius: 16px;
   border: 1px solid var(--line-strong);
-  background: rgba(0, 0, 0, 0.2);
+  background: var(--bg);
 }
 
 /* The whole link shows, wrapping onto more lines, so the owner can read what they are sharing. */
@@ -589,7 +886,7 @@ body.app {
   padding: 6px 0;
   font-size: 13px;
   line-height: 1.4;
-  font-family: ui-monospace, Consolas, monospace;
+  font-family: var(--mono);
   overflow-wrap: anywhere;
 }
 
@@ -603,10 +900,10 @@ body.app {
   height: 44px;
   min-width: 44px;
   padding: 0 10px;
-  border-radius: 6px;
+  border-radius: 999px;
   border: 1px solid var(--line-strong);
-  background: rgba(255, 255, 255, 0.06);
-  color: #ffffff;
+  background: var(--card);
+  color: var(--fg);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -633,6 +930,49 @@ body.app {
 .week {
   display: grid;
   gap: 14px;
+}
+
+.week-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.week-head h2 {
+  margin: 0;
+}
+
+.today-week .week-head .see-all {
+  padding: 0;
+}
+
+/* Today's four figures: a rule above each, no boxes. */
+.today-week .stats {
+  gap: 16px;
+}
+
+.today-week .stats div {
+  padding: 14px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+
+@media (min-width: 700px) {
+  .today-week .stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.today-week .stats strong {
+  font-size: 40px;
+  line-height: 1.1;
+}
+
+.today-week .stats span {
+  font-size: 14px;
 }
 
 /* Inside a card the link lines up with the card's own text. */
@@ -787,9 +1127,9 @@ body.app {
 }
 
 .stats strong {
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
 }
 
 .stats span {
@@ -801,33 +1141,38 @@ body.app {
 
 .bottom-nav {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
   z-index: 5;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  border-top: 1px solid var(--line);
-  background: rgba(10, 22, 36, 0.94);
-  backdrop-filter: blur(12px);
-  padding: 4px 4px 12px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(max-content, 1fr);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: var(--card);
+  padding: 6px;
 }
 
 .bottom-nav a {
-  height: 48px;
+  min-height: 52px;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 2px;
   color: var(--muted);
   text-decoration: none;
-  font-size: 12px;
+  white-space: nowrap;
+  font-size: 11px;
   font-weight: 500;
+  border-radius: 18px;
 }
 
 .bottom-nav a.on {
-  color: #ffffff;
-  font-weight: 700;
-  box-shadow: inset 0 3px 0 var(--mint);
+  color: var(--on-solid);
+  background: var(--solid);
+  font-weight: 600;
 }
 
 /* The More page: the screens that do not fit the phone menu */
@@ -844,9 +1189,9 @@ body.app {
   min-height: 52px;
   padding: 0 16px;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  background: transparent;
-  color: #ffffff;
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--fg);
   font: inherit;
   font-size: 16px;
   font-weight: 500;
@@ -857,7 +1202,7 @@ body.app {
 
 .more-list a:hover,
 .more-list button:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--hover-bg);
 }
 
 /* Shared bits for the owner screens */
@@ -870,7 +1215,7 @@ body.app {
 }
 
 .ok {
-  color: var(--mint);
+  color: var(--ok-fg);
   font-weight: 600;
 }
 
@@ -892,7 +1237,7 @@ body.app {
   height: 20px;
   margin: 2px 0 0;
   flex: 0 0 auto;
-  accent-color: var(--mint);
+  accent-color: var(--solid);
 }
 
 .check-row.compact {
@@ -913,13 +1258,13 @@ body.app {
   font: inherit;
   background: transparent;
   border: 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--line);
   cursor: pointer;
 }
 
 .link-row:hover,
 .as-button:hover {
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--hover-bg);
   color: inherit;
 }
 
@@ -927,8 +1272,8 @@ body.app {
   display: grid;
   gap: 12px;
   padding: 14px 20px 18px;
-  background: rgba(0, 0, 0, 0.18);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
 }
 
 .bk-details dl {
@@ -957,8 +1302,8 @@ body.app {
   display: grid;
   gap: 8px;
   padding: 12px;
-  border: 1px solid var(--amber);
-  border-radius: 10px;
+  border: 1px solid var(--wait-fg);
+  border-radius: 12px;
 }
 
 .confirm p {
@@ -1044,7 +1389,7 @@ body.app {
 }
 
 .svc-card.off {
-  opacity: 0.6;
+  opacity: 0.75;
 }
 
 .svc-card .field,
@@ -1082,7 +1427,7 @@ body.app {
   display: grid;
   gap: 8px;
   padding: 12px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--line);
 }
 
 @media (min-width: 700px) {
@@ -1110,16 +1455,15 @@ body.app {
   padding: 6px 10px;
   border-radius: var(--radius);
   border: 1px solid var(--line-strong);
-  background: rgba(0, 0, 0, 0.25);
+  background: var(--input-bg);
   color: var(--text);
   font: inherit;
-  color-scheme: dark;
 }
 
 .block input[type="time"]:focus {
   outline: none;
-  border-color: var(--mint);
-  box-shadow: 0 0 0 3px rgba(237, 251, 237, 0.25);
+  border-color: var(--fg);
+  box-shadow: 0 0 0 3px var(--focus-glow);
 }
 
 /* Settings */
@@ -1188,7 +1532,7 @@ body.app {
 .account-password {
   gap: 8px;
   padding-top: 16px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--line);
 }
 
 .account-password h3 {
@@ -1395,17 +1739,15 @@ body.app {
 
 @media (min-width: 1000px) {
   .look-layout {
-    grid-template-columns: 320px minmax(0, 1fr);
+    grid-template-columns: 296px minmax(0, 1fr);
     align-items: start;
   }
 }
 
 .look-controls h3 {
   margin: 18px 0 8px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--muted);
 }
 
@@ -1424,15 +1766,15 @@ body.app {
   border: 1px solid var(--line-strong);
   border-radius: 10px;
   background: transparent;
-  color: #ffffff;
+  color: var(--fg);
   font-size: 13px;
   text-align: left;
   cursor: pointer;
 }
 
 .look-theme[aria-pressed="true"] {
-  border-color: var(--amber);
-  box-shadow: 0 0 0 1px var(--amber);
+  border-color: var(--fg);
+  box-shadow: 0 0 0 1px var(--fg);
 }
 
 .look-swatch {
@@ -1473,7 +1815,7 @@ body.app {
   height: 54px;
   overflow: hidden;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--hover-bg);
 }
 
 .look-logo-thumb img {
@@ -1520,8 +1862,8 @@ body.app {
   padding: 6px 10px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: rgba(0, 0, 0, 0.25);
-  color: #ffffff;
+  background: var(--input-bg);
+  color: var(--fg);
   font: inherit;
   font-size: 14px;
 }
@@ -1534,13 +1876,13 @@ body.app {
 }
 
 .look-readable.ok {
-  background: rgba(95, 179, 122, 0.14);
-  color: #9fe0b2;
+  background: var(--ok-bg);
+  color: var(--ok-fg);
 }
 
 .look-readable.bad {
-  background: rgba(214, 44, 45, 0.16);
-  color: #ffb4b4;
+  background: var(--wait-bg);
+  color: var(--wait-fg);
 }
 
 .look-bar {
@@ -1558,14 +1900,14 @@ body.app {
 }
 
 .look-status.dirty {
-  color: var(--amber);
+  color: var(--wait-fg);
 }
 
 /* "Choose a plan to publish" takes the place of Publish when branding is not included, so it looks like an offer. */
 .look-bar .btn.upgrade,
 .look-bar .btn.upgrade:hover {
-  background: var(--amber);
-  color: #111111;
+  background: var(--wait-bg);
+  color: var(--wait-fg);
   box-shadow: none;
 }
 
@@ -1586,7 +1928,7 @@ body.app {
   justify-content: center;
   padding: 16px;
   border-radius: 12px;
-  background: rgba(0, 0, 0, 0.25);
+  background: var(--hover-bg);
 }
 
 /* The preview itself. It takes its colours from the look's custom properties, set on this element. */
@@ -1673,9 +2015,9 @@ body.app {
   padding: 12px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: rgba(0, 0, 0, 0.35);
-  color: #ffffff;
-  font-family: ui-monospace, Consolas, monospace;
+  background: var(--input-bg);
+  color: var(--fg);
+  font-family: var(--mono);
   font-size: 12px;
   line-height: 1.5;
   resize: vertical;
@@ -1777,7 +2119,7 @@ body.app {
   width: 100%;
   height: 28rem;
   margin: 0.5rem 0 1rem;
-  border: 1px solid var(--line, #d9d9d9);
+  border: 1px solid var(--line);
   border-radius: 0.5rem;
   background: #fff;
 }

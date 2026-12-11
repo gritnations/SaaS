@@ -95,8 +95,9 @@ export function passwordToggle(buttonId, fieldId) {
     const field = document.getElementById(fieldId);
     const show = field.type === "password";
     field.type = show ? "text" : "password";
-    button.textContent = show ? "Hide" : "Show";
+    // The eye icon changes with aria-pressed (see app.css); the label says what the button will do next.
     button.setAttribute("aria-pressed", String(show));
+    button.setAttribute("aria-label", show ? "Hide password" : "Show password");
   });
 }
 

@@ -10,6 +10,7 @@
       content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https://*.supabase.co https://*.gritnations.co.uk; base-uri 'none'; form-action 'none'"
     />
     <title>Today</title>
+    <script src="/assets/theme.js"></script>
     <link rel="stylesheet" href="/assets/gn.css" />
     <link rel="stylesheet" href="/assets/app.css" />
     <script type="module" src="/assets/app.js"></script>
@@ -79,21 +80,21 @@
               <a class="btn ghost small" href="/app/look/#button">Get button code</a>
             </div>
           </section>
-
-          <section class="panel week" aria-labelledby="wk-h">
-            <h2 id="wk-h">This week</h2>
-            <div class="stats">
-              <div class="wide">
-                <strong id="st-count">–</strong><span>Bookings</span><span id="st-compare"></span
-                ><span id="st-returning"></span>
-              </div>
-              <div><strong id="st-paid">–</strong><span>Paid online</span><span id="st-venue"></span></div>
-              <div><strong id="st-cancelled">–</strong><span>Cancelled</span></div>
-            </div>
-            <p class="small muted" id="wk-msg" role="status" hidden></p>
-            <a class="see-all" href="/app/insights/">See longer periods →</a>
-          </section>
         </div>
+
+        <section class="panel week today-week" aria-labelledby="wk-h">
+          <div class="week-head">
+            <h2 id="wk-h">This week</h2>
+            <a class="see-all" href="/app/insights/">See longer periods →</a>
+          </div>
+          <div class="stats">
+            <div><strong id="st-count">–</strong><span>Bookings</span><span id="st-compare"></span></div>
+            <div><strong id="st-returning">–</strong><span>Returning customers</span></div>
+            <div><strong id="st-paid">–</strong><span>Paid online</span><span id="st-venue"></span></div>
+            <div><strong id="st-cancelled">–</strong><span>Cancelled</span></div>
+          </div>
+          <p class="small muted" id="wk-msg" role="status" hidden></p>
+        </section>
       </div>
     </main>
     <nav class="bottom-nav" id="bottom" aria-label="Main menu"></nav>

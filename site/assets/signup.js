@@ -6,6 +6,9 @@
 import { DASHBOARD, EMAIL, NOT_CONFIGURED, auth, openDashboard, passwordToggle, say, setError } from "./auth.js";
 import { newPasswordProblem, strengthLevel, weakPasswordMessage } from "./account-model.js";
 import { START_PLAN_TEXT, readStartPlan } from "./start-plan.js";
+import { fillPrices } from "./plans.js";
+
+fillPrices();
 
 const form = document.getElementById("signup-form");
 const fields = ["email", "password", "terms"];

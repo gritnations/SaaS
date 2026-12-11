@@ -3,6 +3,9 @@
 
 import { invoiceRows } from "./invoice-model.js";
 import { describePlan, notice, owner, startOwnerPage } from "./owner.js";
+import { fillPrices } from "./plans.js";
+
+fillPrices();
 
 const input = (id) => document.getElementById(id);
 const POLLS = 5;

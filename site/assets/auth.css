@@ -1,0 +1,226 @@
+/* Sign-in, sign-up, join and setup pages (v5 design). Colours come from /assets/app.css (light and dark),
+   components from /assets/gn.css. No gradients, glows or animated beams, as the brand guidelines require. */
+
+body.signup {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font);
+  min-height: 100vh;
+  margin: 0;
+}
+
+/* Floating top bar: wordmark left, theme switch and primary action right. */
+.signup-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% - 32px);
+  max-width: 1040px;
+  margin: 16px auto 0;
+  padding: 12px 16px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+}
+
+.signup-top .brand {
+  flex: 1 1 auto;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.signup-top .brand-mark {
+  vertical-align: -4px;
+  margin-right: 8px;
+}
+
+.signup-top .brand span {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.signup-top .signin-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 22px;
+  border-radius: 999px;
+  background: var(--solid);
+  color: var(--on-solid);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.signup-top .signin-link:hover {
+  background: var(--solid-hover);
+}
+
+.signup-top .theme-switch {
+  margin-left: 0;
+}
+
+/* Page content */
+.signup-main {
+  width: calc(100% - 32px);
+  max-width: 520px;
+  margin: 56px auto 0;
+  padding: 0 0 48px;
+}
+
+.signup-main h1 {
+  font-size: 40px;
+  line-height: 1.08;
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  color: var(--fg);
+  margin: 0 0 12px;
+}
+
+.signup-main .lead {
+  color: var(--fg-soft);
+  font-size: 17px;
+  margin: 0 0 24px;
+}
+
+/* Cards: 20px radius, 1px border, no shadow. */
+.beam-card {
+  position: relative;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: none;
+  padding: 28px;
+}
+
+.beam-card .ln-beam {
+  display: none;
+}
+
+.beam-inner {
+  display: grid;
+  gap: 16px;
+}
+
+/* Primary button: one per section, pill shape, solid theme colour. */
+.signup-main .btn.gn-cta {
+  min-height: 48px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--solid);
+  color: var(--on-solid);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.signup-main .btn.gn-cta:hover {
+  background: var(--solid-hover);
+  color: var(--on-solid);
+}
+
+.signup-main .pw-toggle {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--fg);
+  padding: 4px 14px;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.signup-main .chip-btn,
+.signup-main .forgot {
+  background: none;
+  border: 0;
+  color: var(--fg);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.foot {
+  text-align: center;
+  color: var(--fg-soft);
+  font-size: 14px;
+  padding: 24px 16px;
+}
+
+.signup-main .ln-in,
+.signup-main .d1,
+.signup-main .d2,
+.signup-main .d3 {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .signup-main .beam-card {
+    transition: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .signup-main h1 {
+    font-size: 30px;
+  }
+  .signup-top {
+    padding: 10px 12px;
+  }
+}
+
+/* Form and plan components from signup.css, redrawn in the v5 colours. The gradients, glows and shimmer are removed. */
+body.signup {
+  background-color: var(--bg);
+  background-image: none;
+}
+
+.beam-inner {
+  background: none;
+}
+
+.field select,
+.pw-wrap input {
+  background: var(--field);
+  color: var(--fg);
+  border-color: var(--border);
+}
+
+.pw-toggle {
+  background: var(--card);
+  color: var(--fg);
+  border: 1px solid var(--border);
+}
+
+.strength i {
+  background: var(--border);
+}
+
+.white {
+  color: var(--fg);
+}
+
+.pill {
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--fg);
+}
+
+.pill .ln-shimmer {
+  display: none;
+}
+
+.mail-icon {
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--fg);
+}
+
+.plan-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+}
