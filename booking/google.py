@@ -35,7 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from booking.owner import InvalidChangeError, OwnerService
 from contracts import STRICT
-from postgres import Database
+from postgres import Database, DatabaseUnavailableError
 
 LOGGER = logging.getLogger(__name__)
 
@@ -486,22 +486,32 @@ class GoogleConnectionService:
             self._revoke_if_unused(grant.email, grant.refresh_token)
             raise InvalidChangeError(f"Google needs your permission to add calendar events. {SIGN_IN_AGAIN}")
         encrypted = setup.cipher.encrypt(grant.refresh_token.encode("utf-8")).decode("ascii")
-        with self._database.connection() as connection:
-            business = OwnerService._member_business(connection, account, slug)
-            before: Any = connection.execute(
-                "SELECT account_email, refresh_token_encrypted FROM google_connections "
-                "WHERE business_id = %s FOR UPDATE",
-                (business.id,),
-            ).fetchone()
-            connection.execute(
-                "INSERT INTO google_connections (business_id, account_email, refresh_token_encrypted, connected_by) "
-                "VALUES (%s, %s, %s, %s) ON CONFLICT (business_id) DO UPDATE SET "
-                "account_email = EXCLUDED.account_email, "
-                "refresh_token_encrypted = EXCLUDED.refresh_token_encrypted, "
-                "status = 'working', connected_by = EXCLUDED.connected_by, connected_at = now()",
-                (business.id, grant.email, encrypted, account),
-            )
-            view = self._view(connection, business.id)
+        try:
+            with self._database.connection() as connection:
+                business = OwnerService._member_business(connection, account, slug)
+                before: Any = connection.execute(
+                    "SELECT account_email, refresh_token_encrypted FROM google_connections "
+                    "WHERE business_id = %s FOR UPDATE",
+                    (business.id,),
+                ).fetchone()
+                connection.execute(
+                    "INSERT INTO google_connections "
+                    "(business_id, account_email, refresh_token_encrypted, connected_by) "
+                    "VALUES (%s, %s, %s, %s) ON CONFLICT (business_id) DO UPDATE SET "
+                    "account_email = EXCLUDED.account_email, "
+                    "refresh_token_encrypted = EXCLUDED.refresh_token_encrypted, "
+                    "status = 'working', connected_by = EXCLUDED.connected_by, connected_at = now()",
+                    (business.id, grant.email, encrypted, account),
+                )
+                view = self._view(connection, business.id)
+        except Exception:
+            # Google has already given permission and it is not going to be stored, so give it back. Without the
+            # database it cannot be known whether another business uses the account, so it is then left alone.
+            try:
+                self._revoke_if_unused(grant.email, grant.refresh_token)
+            except DatabaseUnavailableError:
+                LOGGER.warning("a google grant that was not saved could not be revoked")
+            raise
         if before is not None and before[0].lower() != grant.email.lower():
             self._revoke_stored(before[0], before[1])
         return view

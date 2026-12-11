@@ -19,6 +19,7 @@ from booking.google import (
 )
 from booking.owner import InvalidChangeError, PermissionDeniedError
 from booking.service import NotFoundError
+from postgres import DatabaseUnavailableError
 
 pytestmark = pytest.mark.skipif(not os.environ.get(URL_ENV), reason=f"{URL_ENV} is not set")
 
@@ -298,6 +299,77 @@ def test_connecting_the_same_account_again_replaces_the_token_without_revoking(r
     assert view.status == "working"
     assert rig.cipher.decrypt(rig.one(STORED)[1].encode()).decode() == "refresh-two"
     assert rig.google.revoked == []
+
+
+def remove_owner_during_exchange(rig: Rig) -> None:
+    """Make the owner leave the business while Google is being asked.
+
+    Args:
+        rig: The rig.
+    """
+    answer = rig.google.exchange
+
+    def exchange(code: str, verifier: str, redirect_uri: str) -> GoogleGrant:
+        """Remove the owner, then answer.
+
+        Args:
+            code: The code.
+            verifier: The verifier.
+            redirect_uri: The return address.
+
+        Returns:
+            The grant.
+        """
+        with rig.world.database.connection() as connection:
+            connection.execute("DELETE FROM business_members WHERE user_id = %s", (rig.world.owner,))
+        return answer(code, verifier, redirect_uri)
+
+    rig.google.exchange = exchange  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_a_grant_that_is_not_saved_is_given_back(rig: Rig, second: tuple[str, str], shared: bool) -> None:
+    """Nothing is stored, and Google is told unless another business uses the account."""
+    if shared:
+        rig.connect("other", *second)
+    remove_owner_during_exchange(rig)
+    with pytest.raises(NotFoundError):
+        rig.connect("one")
+    assert rig.one(STORED) is None
+    assert rig.google.revoked == ([] if shared else ["refresh-one"])
+
+
+def test_without_the_database_an_unsaved_grant_is_left_alone(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first failure is the one reported."""
+    answer = rig.google.exchange
+
+    def refuse() -> Any:
+        """Fail as the pool does.
+
+        Raises:
+            DatabaseUnavailableError: Always.
+        """
+        raise DatabaseUnavailableError("down")
+
+    def exchange(code: str, verifier: str, redirect_uri: str) -> GoogleGrant:
+        """Take the database away, then answer.
+
+        Args:
+            code: The code.
+            verifier: The verifier.
+            redirect_uri: The return address.
+
+        Returns:
+            The grant.
+        """
+        monkeypatch.setattr(rig.world.database, "connection", refuse)
+        return answer(code, verifier, redirect_uri)
+
+    rig.google.exchange = exchange  # type: ignore[method-assign]
+    with pytest.raises(DatabaseUnavailableError):
+        rig.connect("one")
+    assert rig.google.revoked == []
+    monkeypatch.undo()
 
 
 def test_changing_account_revokes_the_old_one(rig: Rig) -> None:
