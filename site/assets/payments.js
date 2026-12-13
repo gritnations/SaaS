@@ -2,28 +2,29 @@
 // All text reaches the page through textContent.
 
 import { notice, owner, startOwnerPage } from "./owner.js";
+import { returnMessage } from "./payments-model.js";
 
 const input = (id) => document.getElementById(id);
 let slug = "";
 let state = null;
+let returned = "";
 
 const RECHECK_MS = 5000;
 const RECHECK_FOR_MS = 60000;
 
-/** Show a message for a return from Stripe's set-up: #payments=done or #payments=retry.
- * @returns {boolean} Whether the owner came back from finishing Stripe's set-up. */
+/** Read and clear the mark of a return from Stripe's set-up: #payments=done or #payments=retry.
+ * @returns {string} "done", "retry", or "" for an ordinary visit. */
 function readReturn() {
   const match = /^#payments=(done|retry)$/.exec(location.hash);
-  if (!match) return false;
+  if (!match) return "";
   history.replaceState(null, "", location.pathname);
-  notice(
-    "return-msg",
-    match[1] === "done"
-      ? "Thanks. Stripe is checking your details; card payments switch on as soon as it's done."
-      : "Your Stripe set-up isn't finished yet. Press Continue with Stripe to pick up where you left off.",
-    match[1] === "done",
-  );
-  return match[1] === "done";
+  return match[1];
+}
+
+/** Say what the return from Stripe led to, from the set-up as it is now. */
+function sayReturn() {
+  const message = returnMessage(returned, state);
+  if (message) notice("return-msg", message.text, message.ok);
 }
 
 /** Draw the Stripe card and the options from the current set-up. */
@@ -73,6 +74,7 @@ async function load() {
   }
   state = result.data;
   draw();
+  sayReturn();
 }
 
 /** After a return from Stripe, check again every few seconds until card payments are on, for up to a minute. */
@@ -125,7 +127,8 @@ async function start() {
   const page = await startOwnerPage("payments");
   if (!page) return;
   slug = page.slug;
-  const returned = readReturn();
+  returned = readReturn();
+  if (returned === "retry") sayReturn();
   input("connect").addEventListener("click", connect);
   input("save-options").addEventListener("click", saveOptions);
   // Coming back to the tab checks again only while card payments are not on, so saved choices are not redrawn.
@@ -133,7 +136,7 @@ async function start() {
     if (document.visibilityState === "visible" && state && state.connected && !state.enabled) load();
   });
   await load();
-  if (returned) recheckUntilReady();
+  if (returned === "done") recheckUntilReady();
 }
 
 start();
