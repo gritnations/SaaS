@@ -1,5 +1,0 @@
-node_modules/
-.firebaserc
-*.log
-.env
-.secret.local
