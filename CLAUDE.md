@@ -96,7 +96,7 @@ Avoid dependency additions unless the dependency is required by the task.
 
 Avoid changing working components merely to make them look architecturally cleaner.
 
-Do not modify the existing `schedule-booking/` Firebase/Node implementation while building the new Python platform spine unless the task explicitly requires it.
+Do not use Firebase. The earlier Firebase booking engine has been removed from this repository and remains only in Git history.
 
 ### Security doctrine
 
@@ -260,7 +260,7 @@ Web/documentation tooling:
 
 Lock dependencies and keep dependency additions deliberate.
 
-GitHub Actions is the only CI. ESLint, Prettier and Markdown linting are scoped to new and changed surfaces. They are not applied to the inherited `schedule-booking/` tree.
+GitHub Actions is the only CI. ESLint, Prettier and Markdown linting are scoped to new and changed surfaces.
 
 ### Verification doctrine
 
@@ -297,13 +297,9 @@ Then stop.
 
 ### Current strategic constraint
 
-The repository currently contains a proven Firebase/Node booking implementation under `schedule-booking/`.
+The product does not use Firebase. The earlier Firebase/Node booking engine has been removed from this repository.
 
-That implementation is a **reference implementation and existing system**, not a reason to reproduce its architecture blindly.
-
-The current SaaS foundation is moving toward a Python/API/PostgreSQL architecture.
-
-Do not migrate the existing engine simply because the new platform skeleton has been created.
+The current SaaS foundation is a Python/API/PostgreSQL architecture.
 
 ### Fundamental rule
 
@@ -325,11 +321,10 @@ When the acceptance criteria are met:
 
 ## What this repository is
 
-The repository for a standalone scheduling SaaS. It holds two things: the Python platform spine, which is the foundation being built, and the existing Firebase/Node booking engine, which is a reference implementation and an existing system.
+The repository for a standalone scheduling SaaS. It holds the Python platform spine, which is the foundation being built. Firebase is not used.
 
 - **Python platform spine (root):** `main.py` → `api/main.py` → `postgres.py`, with the payment boundary in `payments/`. It has health, readiness and metrics routes and a provider-neutral payment seam. It has no booking domain, no tenancy, no subscriptions and no live payment provider.
 - `ARCHITECTURE.md` states the current platform direction, decided by the CTO, and then keeps the earlier Firebase per-tenant draft as a record of the alternative. The Firebase draft is not the platform architecture.
-- `schedule-booking/` is the existing single-tenant engine, copied from the original client project. That project is separate: never sync or copy between it and this repo. `schedule-booking/SAAS_README.md` is the gap analysis (everything that's hardcoded per client today).
 - **Direction (approved by the founders 2026-09-30):** a standalone AI-powered scheduling, productivity and business-management SaaS, with the original client as an early pilot customer. Roles: CEO/CFO (product, pricing, go-to-market), CTO (architecture, engineering), COO (operations, delivery, marketing). The platform direction is decided by the CTO: Python, an API and PostgreSQL. Product name, customer segments, first-release scope, tenancy model, hosting, payment go-live and pricing are not decided. See `README.md`.
 - **No client details or personal names in this repo.** Use neutral placeholders (`owner@example.com`, `example.com`, `your-project-id`) and roles instead of names. The pilot customer's identity, founder names and founder decisions live in the private project tracker only. Do not put tracker issue ids, project names or document titles in this repo.
 - The project tracker holds the technical definition and the competitor research. The README principle is to keep "what exists / what is being evaluated / what has been proposed / what has been agreed" clearly apart and not duplicate founder decisions in the repo.
@@ -358,46 +353,3 @@ npm ci && npm run lint                                       # ESLint, Prettier 
 Environment variables: `APP_ENV` (`production` by default, `development`, `test`), `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `DATABASE_URL` (secret), `DATABASE_POOL_MAX_SIZE`, `METRICS_TOKEN` (secret), `SUPABASE_URL` (the identity provider project URL; not a secret; owner routes answer 503 without it), `RESEND_API_KEY` (secret; without it emails are logged as skipped), `EMAIL_FROM` (the sender address; customer booking emails keep its address but show the business's name as the sender), `PUBLIC_SITE_URL` (where manage links point; https only, or `http://localhost` in development; also where checkouts return to), `BOOKING_PAGES_URL` (optional, and needs `PUBLIC_SITE_URL` as well; where the customer pages in `public/` are served; when set, customer manage links and checkout returns use the product pages layout `/book/{slug}` and `/manage/#…` there instead), `STRIPE_SECRET_KEY` (secret; test-mode `sk_test_` or `rk_test_` only) and `STRIPE_WEBHOOK_SECRET` (secret; set both or neither; without them paid services cannot be booked), `STRIPE_BILLING_WEBHOOK_SECRET` (secret; the platform-account destination's signing secret; without it paid plans cannot be chosen), `REMINDERS_TOKEN` (secret; at least 32 characters; the bearer token the scheduler sends to `POST /internal/reminders/run`; without it that route answers 404 and no reminders are sent), `PLATFORM_ADMIN_TOKEN` (secret; at least 32 characters; the bearer token for `GET /internal/email-caps` and `PUT /internal/email-caps/{plan}`, where the platform owner sets each plan's monthly customer email cap; without it those routes answer 404), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (secret) and `GOOGLE_TOKEN_KEYS` (secret; Fernet keys separated by commas, the first one encrypts; set all three or none; with them and `PUBLIC_SITE_URL`, owners can connect Google, and `{PUBLIC_SITE_URL}/app/settings/` must be registered with Google as the return address), `ALERT_EMAIL` (optional; where error-level log lines are emailed through the same mailer, at most once per 30 minutes for the same error and 20 a day per running server; without it, or without `RESEND_API_KEY`, no alerts are sent). None has a value in this repository.
 
 Every module, class and function in the platform has a docstring. `tests/test_docstrings.py` enforces it.
-
-## Commands: existing engine (run from `schedule-booking/`)
-
-```bash
-cd functions && npm install && npm test   # ~290 checks, plain node, no emulator/credentials
-node functions/test/bookings.test.js      # run a single test file (each is standalone)
-cd admin && node test/lib.test.js         # admin pure-logic tests
-cd rules-test && npm test                 # firestore.rules tests via emulator (needs Firebase CLI + Java 21+)
-node demo/run-demo.js                     # full local demo (emulators + fake Paymob checkout + fake mailbox); --stop to clean up
-node frontend/sync-to-site.js <site> --with-pages   # copy customer frontend into a website folder
-```
-
-The engine has no build step and no linter. Tests use a hand-rolled `check(name, cond)` harness; Firestore logic is tested against the in-memory stand-in `functions/test/fakeFirestore.js` (models transactions' all-or-nothing writes, not concurrency). New test files must be added to the `test` script chain in `functions/package.json`.
-
-Note: `demo/run-demo.js` expects the customer site at `../Website-online-booking` (sibling of `schedule-booking/`), which is **not** present in this SaaS workspace — the demo won't fully run here without it. `.firebaserc` is gitignored and absent.
-
-## Existing engine architecture (reference)
-
-Three deployable parts in one Firebase project, no framework anywhere:
-
-- **`functions/`** — Cloud Functions v2, Node 22, CommonJS, `us-central1`. `index.js` is thin HTTP/PubSub/scheduler wiring; logic lives in `lib/`. `lib/availability.js` is pure (no I/O) slot/overlap math; `lib/bookings.js` does reservations/expiry in Firestore transactions; `lib/confirmation.js` is the single "booking became confirmed" step shared by the free and paid paths; `lib/refundPolicy.js` is the _only_ place cancellation rules may go.
-- **`admin/`** — static ES-module SPA on Firebase Hosting, Firebase Auth email/password, reads/writes Firestore directly. **`firestore.rules` is the real authorization boundary**; the UI is convenience. Rules deliberately allow admins only narrow single-field transitions (`confirmed→no_show`, `refundStatus→refunded_manually`, `paid_slot_conflict→refunded`); cancel/refund must go through the `adminCancelBooking` function, never a browser write.
-- **`frontend/`** — customer booking + manage pages, themeable via `--booking-*` CSS vars. Source of truth; sites get copies via `sync-to-site.js`. Elements found by `id`; all text inserted via `textContent`, never HTML.
-
-Payment flow: `bookingRequest` → Paymob intention/checkout → `paymobWebhookIngest` (verifies HMAC + `X-Webhook-Secret`, holds only those secrets) → Pub/Sub → `processPaymobEvent` → `lib/payments.js#handlePaymentEvent`. Service `amount: 0` skips payment and confirms instantly. Paid holds expire after 20 min (`expirePendingBookings`). A payment arriving for a slot taken meanwhile becomes `paid_slot_conflict` (refund needed), never a double-booking. Side effects (refund, calendar, email) run after the transaction and never roll it back — failures set `refundStatus: needs_manual` / email the owner.
-
-Customer manage links use a 48-hex token as the only credential; all wrong id/token combos return the same generic 404.
-
-Demo mode (`lib/gateways/mock.js`, `demoOutbox`, `demoCompletePayment`/`demoMailbox`) only activates inside the emulator (`FUNCTIONS_EMULATOR`) with placeholder keys; the mock gateway refuses to construct elsewhere. Emulator ports: auth 9199, firestore 8180, pubsub 8185, hosting 5100, functions 5101.
-
-`lib/gateways/paymob.js` and `lib/hmacUtil.js` are **copies** of `Shared/payments-gateway-module` — the shared module is the upstream. Paymob calls (incl. refunds) are written from docs and unverified against a real account.
-
-## Per-tenant values hardcoded in the existing engine
-
-These must stay in sync by hand in the engine today:
-
-- `functions/lib/config.js` — `ADMIN_EMAILS`, `ADMIN_ORIGINS`, `ALLOWED_ORIGINS`, `PUBLIC_SITE_ORIGIN`, `CALENDAR_OWNER_EMAIL`, `CURRENCY` (SAR, amounts in halalas), `TIMEZONE`/`TIMEZONE_OFFSET` (Asia/Riyadh, fixed +03:00).
-- `firestore.rules` `isAdmin()` email list — **must equal `ADMIN_EMAILS`**.
-- `admin/js/config.js` — Firebase web config, `functionsBase`, `CURRENCY` (must match functions).
-- `firebase.json` CSP `connect-src` — contains the project's Cloud Functions origin.
-- Secrets via `defineSecret` (Secret Manager): `PAYMOB_SECRET_KEY`, `PAYMOB_PUBLIC_KEY`, `PAYMOB_HMAC_SECRET`, `PAYMOB_WEBHOOK_SHARED_SECRET`, `RESEND_API_KEY`, `GOOGLE_CALENDAR_KEY`.
-
-Business data (services, weekly hours, blocked dates, Meet link, break minutes) is already in Firestore, not code — see the data model in `schedule-booking/README.md`.
