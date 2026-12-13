@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { contrast } from "../public/assets/look.js";
+import { contrast, isStandardLook } from "../public/assets/look.js";
 import {
   BUTTON_TEXTS,
   BUTTON_TEXT_MAX,
@@ -62,6 +62,9 @@ test("the standard look is the customer pages' own colours", () => {
   assert.equal(STANDARD.text, colour("fg"));
   assert.equal(STANDARD.font, "modern");
   assert.equal(STANDARD.corners, "soft");
+  // The customer page leaves the standard look to its stylesheet, so it follows the device into dark.
+  assert.ok(isStandardLook(STANDARD));
+  assert.ok(!isStandardLook(THEMES[1]));
   assert.deepEqual(THEMES[0], { id: "standard", name: "Standard", ...STANDARD });
 });
 

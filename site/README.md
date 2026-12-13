@@ -30,7 +30,7 @@ launched. They are not served by the API's host; the customer pages in `public/`
 Upload the contents of `site/` (without this README) to the staging site's root, plus:
 
 ```text
-assets/gn.css, assets/gn.js, assets/look.js, assets/fonts/   from public/assets/
+assets/gn.css, assets/customer.css, assets/gn.js, assets/look.js, assets/fonts/   from public/assets/
 assets/config.js                              made from site/assets/config.example.js with the real values
 ```
 

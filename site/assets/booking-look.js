@@ -5,7 +5,7 @@
 import { API_URL } from "./config.js";
 import { addDays, dateParts, el, fill, today } from "./gn.js";
 import { setUpButtonTab } from "./button-code.js";
-import { contrast, lookProperties } from "./look.js";
+import { contrast, isStandardLook, lookProperties } from "./look.js";
 import {
   CORNERS,
   FONTS,
@@ -264,7 +264,9 @@ function previewDone() {
 /** Redraw the preview from the working look. */
 function drawPreview() {
   const look = state.working;
-  const properties = lookProperties({ ...look, on_accent: onAccent(look.accent, contrast) });
+  const properties = isStandardLook(look)
+    ? null
+    : lookProperties({ ...look, on_accent: onAccent(look.accent, contrast) });
   for (const name of appliedProperties) previewHost.style.removeProperty(name);
   appliedProperties = [];
   if (properties) {

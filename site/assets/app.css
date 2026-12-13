@@ -1729,6 +1729,8 @@ body.app {
 
 .look-layout {
   display: grid;
+  /* One column that can shrink, so the preview never makes the page wider than a phone. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   margin-top: 16px;
 }

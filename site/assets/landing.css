@@ -1,11 +1,7 @@
-/* Landing page layout. Uses the tokens and buttons from /assets/gn.css; motion lives in landing-motion.css. */
+/* Landing page layout. Colours, type and shapes come from /assets/customer.css (light or dark with the visitor's
+   device), components from /assets/gn.css, motion from landing-motion.css. No gradients, glows or beams. */
 
 body.landing {
-  background-color: #070f1a;
-  background-image:
-    radial-gradient(ellipse 60% 700px at 50% -200px, rgba(19, 53, 90, 1), transparent),
-    radial-gradient(ellipse 35% 500px at 85% 0, rgba(56, 86, 66, 0.35), transparent),
-    radial-gradient(ellipse 30% 400px at 12% 20px, rgba(224, 170, 85, 0.08), transparent);
   overflow-x: hidden;
 }
 
@@ -22,9 +18,8 @@ body.landing {
   position: sticky;
   top: 0;
   z-index: 5;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  background: rgba(7, 15, 26, 0.7);
-  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--line);
+  background: var(--page-bg);
 }
 
 .nav-bar .wrap {
@@ -36,21 +31,15 @@ body.landing {
 
 .brand {
   flex: 1 1 auto;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  color: #ffffff;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
   text-decoration: none;
 }
 
-.brand span {
-  color: var(--amber);
-}
-
-.brand small {
-  font-size: 1em;
-  font-weight: 500;
-  letter-spacing: 0;
-  color: var(--muted);
+.brand-mark {
+  vertical-align: -4px;
+  margin-right: 8px;
 }
 
 .nav-links {
@@ -69,14 +58,14 @@ body.landing {
 .nav-signin {
   font-size: 14px;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--text);
 }
 
 .btn.small {
   min-height: 38px;
   padding: 0 14px;
   font-size: 14px;
-  border-radius: 8px;
+  border-radius: var(--radius-btn);
 }
 
 @media (min-width: 800px) {
@@ -112,7 +101,8 @@ body.landing {
   border: 1px solid var(--line-strong);
   font-size: 13px;
   font-weight: 500;
-  color: #ffffff;
+  color: var(--text);
+  background: var(--panel);
   text-decoration: none;
   text-align: left;
 }
@@ -126,8 +116,8 @@ body.landing {
   height: 20px;
   padding: 0 8px;
   border-radius: 100px;
-  background: var(--mint);
-  color: var(--navy);
+  background: var(--select);
+  color: var(--on-select);
   font-size: 11px;
   font-weight: 700;
   display: inline-flex;
@@ -136,7 +126,8 @@ body.landing {
 
 .hero h1 {
   margin: 0;
-  font-size: clamp(40px, 7.5vw, 76px);
+  font-size: clamp(32px, 8.6vw, 76px);
+  text-wrap: balance;
   font-weight: 700;
   letter-spacing: -0.045em;
   line-height: 1.04;
@@ -181,7 +172,8 @@ body.landing {
   gap: 10px;
   padding: 12px 14px;
   border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--line);
+  background: var(--panel);
 }
 
 .flow .node .ico {
@@ -227,7 +219,7 @@ body.landing {
     position: relative;
     width: 56px;
     height: 1px;
-    background: rgba(255, 255, 255, 0.14);
+    background: var(--line);
   }
 
   .flow .link .ln-dot {
@@ -237,8 +229,7 @@ body.landing {
     height: 7px;
     margin-left: -3px;
     border-radius: 50%;
-    background: var(--mint);
-    box-shadow: 0 0 10px var(--mint);
+    background: var(--text);
   }
 }
 
@@ -247,19 +238,18 @@ body.landing {
 .stage-frame {
   position: relative;
   margin-top: 40px;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 1px;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.08);
-  box-shadow: 0 40px 120px rgba(0, 0, 0, 0.55);
+  background: var(--line);
 }
 
 .stage {
   position: relative;
-  border-radius: 17px;
+  border-radius: calc(var(--radius-lg) - 1px);
   overflow: hidden;
   text-align: left;
-  background: radial-gradient(ellipse 60% 80% at 30% 50%, rgba(19, 53, 90, 0.6), transparent), #0b1828;
+  background: var(--page-bg);
 }
 
 @media (max-width: 1099px) {
@@ -315,8 +305,8 @@ body.landing {
 .marquee {
   margin-top: 72px;
   padding: 22px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
   overflow: hidden;
   mask-image: linear-gradient(90deg, transparent, #000 15%, #000 85%, transparent);
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 15%, #000 85%, transparent);
@@ -340,7 +330,7 @@ body.landing {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--amber);
+  background: var(--muted);
 }
 
 .bento {
@@ -350,8 +340,8 @@ body.landing {
 
 .card {
   border: 1px solid var(--line);
-  border-radius: 18px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.01));
+  border-radius: var(--radius-lg);
+  background: var(--panel);
   padding: 26px;
   display: grid;
   gap: 12px;
@@ -391,7 +381,7 @@ body.landing {
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 14px;
-  background: #0b1828;
+  background: var(--page-bg);
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
@@ -400,7 +390,7 @@ body.landing {
 .mini-slots span {
   height: 36px;
   border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--line);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -425,30 +415,31 @@ body.landing {
 }
 
 .chip.online {
-  background: var(--mint);
-  color: var(--navy);
+  background: var(--select);
+  color: var(--on-select);
 }
 
 .chip.venue {
-  border: 1px solid var(--amber);
-  color: var(--amber);
+  border: 1px solid var(--muted);
+  color: var(--muted);
 }
 
 .chip.free {
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  border: 1px solid var(--line);
 }
 
 .mail-card {
-  border-radius: 12px;
-  background: #ffffff;
-  color: var(--navy);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--page-bg);
+  color: var(--text);
   padding: 12px 14px;
   font-size: 12px;
   line-height: 1.45;
 }
 
 .mail-card .green {
-  color: var(--green);
+  color: var(--muted);
 }
 
 .mail-card .fake-btn {
@@ -458,7 +449,7 @@ body.landing {
   line-height: 26px;
   padding: 0 10px;
   border-radius: 6px;
-  border: 1px solid var(--navy);
+  border: 1px solid var(--text);
   font-weight: 700;
 }
 
@@ -484,7 +475,7 @@ body.landing {
 }
 
 .switch.on {
-  background: var(--mint);
+  background: var(--select);
 }
 
 .switch i {
@@ -495,12 +486,12 @@ body.landing {
   height: 16px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
 .switch.on i {
   left: 18px;
-  background: var(--navy);
+  background: var(--on-select);
 }
 
 .share {
@@ -518,8 +509,8 @@ body.landing {
   border-radius: 10px;
   background-color: #ffffff;
   background-image:
-    repeating-linear-gradient(0deg, #13355a 0 5px, transparent 5px 10px),
-    repeating-linear-gradient(90deg, #13355a 0 5px, transparent 5px 10px);
+    repeating-linear-gradient(0deg, #1e2a38 0 5px, transparent 5px 10px),
+    repeating-linear-gradient(90deg, #1e2a38 0 5px, transparent 5px 10px);
 }
 
 .qr .ln-shimmer {
@@ -569,9 +560,9 @@ body.landing {
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: #070f1a;
-  border: 1px solid rgba(237, 251, 237, 0.6);
-  color: var(--mint);
+  background: var(--page-bg);
+  border: 1px solid var(--text);
+  color: var(--text);
   font-size: 14px;
   font-weight: 700;
   display: flex;
@@ -606,11 +597,11 @@ body.landing {
   }
 
   .steps-line .track {
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--line);
   }
 
   .steps-line .ln-draw {
-    background: linear-gradient(90deg, var(--mint), var(--amber));
+    background: var(--text);
   }
 }
 
@@ -618,18 +609,18 @@ body.landing {
 
 .pricing-card {
   position: relative;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 1px;
   overflow: hidden;
-  background: rgba(237, 251, 237, 0.3);
+  background: var(--line);
   max-width: 720px;
 }
 
 .pricing-card .inner {
   position: relative;
-  border-radius: 17px;
+  border-radius: calc(var(--radius-lg) - 1px);
   padding: 32px;
-  background: linear-gradient(180deg, #102338, #0b1828);
+  background: var(--panel);
   display: grid;
   gap: 14px;
 }
@@ -645,33 +636,30 @@ body.landing {
 
 .pricing-card li::before {
   content: "✓  ";
-  color: var(--mint);
+  color: var(--ok-fg);
   font-weight: 800;
 }
 
 .closing {
   position: relative;
   margin: 96px 0 72px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
   padding: 72px 24px;
   display: grid;
   justify-items: center;
   gap: 16px;
   text-align: center;
   overflow: hidden;
-  background: #0b1828;
+  background: var(--panel);
 }
 
-.closing .glow {
-  position: absolute;
-  left: 50%;
-  bottom: -260px;
-  width: 820px;
-  height: 460px;
-  transform: translateX(-50%);
-  background: radial-gradient(ellipse at center, rgba(19, 53, 90, 1), rgba(56, 86, 66, 0.35) 45%, transparent 70%);
-  pointer-events: none;
+.closing .glow,
+.stage-frame .ln-beam,
+.pricing-card .ln-beam,
+.shimmer,
+.ln-shimmer {
+  display: none;
 }
 
 .closing h2 {
@@ -689,7 +677,7 @@ body.landing {
 }
 
 .site-foot {
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid var(--line);
   padding: 24px 0;
   font-size: 13px;
   color: var(--muted);
@@ -721,5 +709,38 @@ body.landing {
 
   .brand small {
     display: none;
+  }
+}
+
+/* Section headings, steps and pricing sit on the same centre line as the hero. */
+
+.section-head {
+  margin-inline: auto;
+  justify-items: center;
+  text-align: center;
+}
+
+.steps-line li {
+  align-content: start;
+  justify-items: center;
+  text-align: center;
+}
+
+.pricing-card {
+  margin-inline: auto;
+}
+
+.pricing-card .inner {
+  justify-items: center;
+  text-align: center;
+}
+
+.pricing-card ul {
+  text-align: left;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
   }
 }

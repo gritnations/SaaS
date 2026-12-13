@@ -1,46 +1,26 @@
 /* Landing page motion, from the approved prototype. All of it stops for prefers-reduced-motion. */
-.ln-grad {
-  background: linear-gradient(180deg, #ffffff 30%, rgba(255, 255, 255, 0.62));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
 .ln-accent {
-  background: linear-gradient(90deg, #edfbed, #e0aa55);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--muted);
 }
 .gn-cta {
-  transition: all 0.25s ease;
-}
-.gn-cta:hover {
-  background: #b82424;
-  box-shadow:
-    0 0 0 1px rgba(214, 44, 45, 0.6),
-    0 8px 28px rgba(214, 44, 45, 0.35);
-  transform: translateY(-1px);
+  transition: background 0.2s ease;
 }
 .gn-opt {
   transition: all 0.2s ease;
 }
 .gn-opt:hover {
-  border-color: rgba(255, 255, 255, 0.3);
-  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--text);
 }
 .gn-cta:focus-visible,
 .gn-opt:focus-visible {
-  outline: 3px solid #e0aa55;
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 .ln-card {
-  transition:
-    border-color 0.3s ease,
-    transform 0.3s ease;
+  transition: border-color 0.3s ease;
 }
 .ln-card:hover {
-  border-color: rgba(255, 255, 255, 0.18);
-  transform: translateY(-2px);
+  border-color: var(--muted);
 }
 
 @keyframes ln-up {
@@ -101,7 +81,7 @@
   background: conic-gradient(
     from 0deg,
     transparent 0 70%,
-    rgba(237, 251, 237, 0.9) 80%,
+    color-mix(in srgb, var(--fg) 90%, transparent) 80%,
     rgba(224, 170, 85, 0.9) 86%,
     transparent 92%
   );
@@ -123,10 +103,10 @@
 @keyframes ln-pulse {
   0%,
   100% {
-    box-shadow: 0 0 0 0 rgba(237, 251, 237, 0.5);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--fg) 50%, transparent);
   }
   50% {
-    box-shadow: 0 0 0 8px rgba(237, 251, 237, 0);
+    box-shadow: 0 0 0 8px color-mix(in srgb, var(--fg) 0%, transparent);
   }
 }
 .ln-pulse {
@@ -158,20 +138,20 @@
   0%,
   18% {
     background: transparent;
-    color: #ffffff;
-    border-color: rgba(255, 255, 255, 0.1);
+    color: var(--text);
+    border-color: var(--line);
   }
   22%,
   40% {
-    background: #edfbed;
-    color: #13355a;
-    border-color: #edfbed;
+    background: var(--select);
+    color: var(--on-select);
+    border-color: var(--select);
   }
   44%,
   100% {
     background: transparent;
-    color: #ffffff;
-    border-color: rgba(255, 255, 255, 0.1);
+    color: var(--text);
+    border-color: var(--line);
   }
 }
 .ln-slot {
@@ -243,11 +223,11 @@
 @keyframes ln-track {
   0%,
   45% {
-    background: rgba(255, 255, 255, 0.14);
+    background: var(--line);
   }
   55%,
   100% {
-    background: #edfbed;
+    background: var(--select);
   }
 }
 .ln-knob {
@@ -266,14 +246,14 @@
   0%,
   11% {
     background: transparent;
-    color: #ffffff;
-    border-color: rgba(255, 255, 255, 0.1);
+    color: var(--text);
+    border-color: var(--line);
   }
   13%,
   100% {
-    background: #edfbed;
-    color: #13355a;
-    border-color: #edfbed;
+    background: var(--select);
+    color: var(--on-select);
+    border-color: var(--select);
   }
 }
 @keyframes st-tap {
@@ -428,14 +408,14 @@
 @keyframes st-flash {
   0%,
   76% {
-    background: rgba(237, 251, 237, 0);
+    background: color-mix(in srgb, var(--fg) 0%, transparent);
   }
   80% {
-    background: rgba(237, 251, 237, 0.16);
+    background: color-mix(in srgb, var(--fg) 16%, transparent);
   }
   95%,
   100% {
-    background: rgba(237, 251, 237, 0.04);
+    background: color-mix(in srgb, var(--fg) 4%, transparent);
   }
 }
 @keyframes st-c3 {
@@ -552,23 +532,23 @@
 @keyframes ln-node {
   0%,
   2% {
-    border-color: rgba(255, 255, 255, 0.1);
+    border-color: var(--line);
     box-shadow: none;
-    background: rgba(255, 255, 255, 0.025);
+    background: var(--panel);
   }
   6%,
   24% {
-    border-color: rgba(237, 251, 237, 0.7);
+    border-color: color-mix(in srgb, var(--fg) 70%, transparent);
     box-shadow:
-      0 0 0 4px rgba(237, 251, 237, 0.08),
-      0 0 28px rgba(237, 251, 237, 0.18);
-    background: rgba(237, 251, 237, 0.06);
+      0 0 0 4px color-mix(in srgb, var(--fg) 8%, transparent),
+      0 0 0 transparent;
+    background: color-mix(in srgb, var(--fg) 6%, transparent);
   }
   32%,
   100% {
-    border-color: rgba(255, 255, 255, 0.1);
+    border-color: var(--line);
     box-shadow: none;
-    background: rgba(255, 255, 255, 0.025);
+    background: var(--panel);
   }
 }
 .ln-node {
@@ -579,13 +559,13 @@
   2%,
   32%,
   100% {
-    background: rgba(255, 255, 255, 0.06);
-    color: #ffffff;
+    background: color-mix(in srgb, var(--fg) 6%, transparent);
+    color: var(--text);
   }
   6%,
   24% {
-    background: #edfbed;
-    color: #13355a;
+    background: var(--select);
+    color: var(--on-select);
   }
 }
 .ln-icon {

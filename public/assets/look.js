@@ -119,6 +119,22 @@ export function lookProperties(look) {
 }
 
 /**
+ * Whether a look is the standard one. The page already has it, in light and dark, so nothing is applied for it.
+ * @param {any} look A look.
+ * @returns {boolean} Whether its colours, font and corners are the standard ones.
+ */
+export function isStandardLook(look) {
+  return (
+    Boolean(look) &&
+    look.accent === "#1e2a38" &&
+    look.background === "#f5f7fa" &&
+    look.text === "#1e2a38" &&
+    look.font === "modern" &&
+    look.corners === "soft"
+  );
+}
+
+/**
  * Fetch and apply a business's published look, then let the page show itself.
  * @param {string} slug The business's public identifier.
  * @returns {Promise<string|null>} The address of the business's logo, or null for none. Null as well when the look
@@ -130,9 +146,11 @@ export async function applyLook(slug) {
   const properties = lookProperties(look);
   document.documentElement.classList.remove("look-pending");
   if (!properties) return null;
-  // Form controls follow the look's background, not the device.
-  document.documentElement.style.colorScheme = luminance(look.background) < 0.18 ? "dark" : "light";
-  for (const [name, value] of Object.entries(properties)) document.documentElement.style.setProperty(name, value);
+  if (!isStandardLook(look)) {
+    // Form controls follow the look's background, not the device.
+    document.documentElement.style.colorScheme = luminance(look.background) < 0.18 ? "dark" : "light";
+    for (const [name, value] of Object.entries(properties)) document.documentElement.style.setProperty(name, value);
+  }
   const logo = typeof look.logo_id === "string" && LOGO_ID.test(look.logo_id) ? look.logo_id : null;
   return logo ? `/businesses/${encodeURIComponent(slug)}/logos/${logo}` : null;
 }
