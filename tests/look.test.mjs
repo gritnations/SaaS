@@ -65,10 +65,10 @@ test("anything the server could not have stored is ignored", () => {
 
 test("the default look reproduces the page's own font and shape", () => {
   const properties = lookProperties({ ...GOOD, font: "modern", corners: "soft" });
-  assert.equal(properties["--font"], '"Montserrat", Helvetica, Arial, sans-serif');
-  assert.equal(properties["--radius"], "8px");
-  assert.equal(properties["--radius-lg"], "16px");
-  assert.equal(properties["--radius-btn"], "10px");
+  assert.equal(properties["--font"], '"Geist", system-ui, sans-serif');
+  assert.equal(properties["--radius"], "12px");
+  assert.equal(properties["--radius-lg"], "20px");
+  assert.equal(properties["--radius-btn"], "999px");
 });
 
 test("links use the accent only when it is readable on the background", () => {

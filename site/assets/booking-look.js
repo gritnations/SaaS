@@ -632,6 +632,7 @@ function build() {
   const root = previewHost.attachShadow({ mode: "open" });
   const sheet = document.querySelector('link[rel="stylesheet"][href*="gn.css"]');
   root.append(el("link", { rel: "stylesheet", href: sheet ? sheet.getAttribute("href") : "/assets/gn.css" }));
+  root.append(el("link", { rel: "stylesheet", href: "/assets/customer.css" }));
   previewContent = el("div");
   root.append(previewContent);
 }

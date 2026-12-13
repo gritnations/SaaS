@@ -24,11 +24,12 @@ export const CORNERS = [
   ["round", "Round"],
 ];
 
-/** The page's own colours. This is also what customers see when a business has published nothing. */
+/** The page's own colours in light mode. A business that has published nothing also gets a dark version of these
+ * on a device set to dark. */
 export const STANDARD = Object.freeze({
-  accent: "#d62c2d",
-  background: "#070f1a",
-  text: "#ffffff",
+  accent: "#1e2a38",
+  background: "#f5f7fa",
+  text: "#1e2a38",
   font: "modern",
   corners: "soft",
   logo_id: null,
@@ -235,7 +236,7 @@ export function readSavedButtonText(saved) {
 }
 
 /** Button corner radius for each corner style: the same shapes as the customer pages' buttons. */
-const BUTTON_RADIUS = { sharp: "2px", soft: "10px", round: "24px" };
+const BUTTON_RADIUS = { sharp: "2px", soft: "999px", round: "24px" };
 
 /**
  * Escape text for use in HTML, in text or in a double-quoted attribute.

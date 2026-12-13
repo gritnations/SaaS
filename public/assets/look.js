@@ -11,7 +11,7 @@ const LOGO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** Font stacks. "modern" is the page's own font, so the default look changes nothing. */
 const FONTS = {
-  modern: '"Montserrat", Helvetica, Arial, sans-serif',
+  modern: '"Geist", system-ui, sans-serif',
   classic: 'Georgia, "Times New Roman", serif',
   rounded: 'ui-rounded, "Segoe UI Rounded", "Arial Rounded MT Bold", system-ui, sans-serif',
   geometric: '"Century Gothic", "Avenir Next", Futura, system-ui, sans-serif',
@@ -20,7 +20,7 @@ const FONTS = {
 /** Corner radii as [panels and small items, large cards, buttons]. "soft" is the page's own shape. */
 const CORNERS = {
   sharp: ["2px", "4px", "2px"],
-  soft: ["8px", "16px", "10px"],
+  soft: ["12px", "20px", "999px"],
   round: ["16px", "28px", "24px"],
 };
 
@@ -111,7 +111,10 @@ export function lookProperties(look) {
     "--card-sub": mix(background, 75, text),
     "--card-warn": contrast(accent, text) >= 4.5 ? accent : background,
     "--notice-bg": mix(accent, 16, "transparent"),
-    "--tick-glow": mix(accent, 16, "transparent"),
+    "--tick-glow": "transparent",
+    "--ok-bg": mix(accent, 16, "transparent"),
+    "--ok-fg": text,
+    "--error": link,
   };
 }
 
@@ -127,6 +130,8 @@ export async function applyLook(slug) {
   const properties = lookProperties(look);
   document.documentElement.classList.remove("look-pending");
   if (!properties) return null;
+  // Form controls follow the look's background, not the device.
+  document.documentElement.style.colorScheme = luminance(look.background) < 0.18 ? "dark" : "light";
   for (const [name, value] of Object.entries(properties)) document.documentElement.style.setProperty(name, value);
   const logo = typeof look.logo_id === "string" && LOGO_ID.test(look.logo_id) ? look.logo_id : null;
   return logo ? `/businesses/${encodeURIComponent(slug)}/logos/${logo}` : null;

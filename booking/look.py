@@ -79,7 +79,7 @@ class Look(BaseModel):
     logo_id: LogoId | None = None
 
 
-DEFAULT_LOOK = Look(accent="#d62c2d", background="#070f1a", text="#ffffff", font="modern", corners="soft")
+DEFAULT_LOOK = Look(accent="#1e2a38", background="#f5f7fa", text="#1e2a38", font="modern", corners="soft")
 """The look customers see when a business has published none, or its plan does not include branding.
 
 It is the customer pages' own colours (``--red``, ``--ink`` and ``--text`` in ``public/assets/gn.css``), so choosing

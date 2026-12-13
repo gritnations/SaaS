@@ -55,11 +55,11 @@ test("every starting theme can be published, and uses only choices the server kn
 });
 
 test("the standard look is the customer pages' own colours", () => {
-  const css = readFileSync(join(import.meta.dirname, "../public/assets/gn.css"), "utf8");
+  const css = readFileSync(join(import.meta.dirname, "../public/assets/customer.css"), "utf8");
   const colour = (name) => css.match(new RegExp(`^\\s*--${name}:\\s*(#[0-9a-f]{6});`, "m"))[1];
-  assert.equal(STANDARD.accent, colour("red"));
-  assert.equal(STANDARD.background, colour("ink"));
-  assert.equal(STANDARD.text, colour("text"));
+  assert.equal(STANDARD.accent, colour("solid"));
+  assert.equal(STANDARD.background, colour("bg"));
+  assert.equal(STANDARD.text, colour("fg"));
   assert.equal(STANDARD.font, "modern");
   assert.equal(STANDARD.corners, "soft");
   assert.deepEqual(THEMES[0], { id: "standard", name: "Standard", ...STANDARD });
@@ -158,7 +158,7 @@ test("the button code is a plain link in the look's colours, with no script or f
   const standard = snippetFor(STANDARD);
   assert.match(standard, /^<a href="https:\/\/book\.example\.com\/book\/example-barbershop"/);
   assert.match(standard, /target="_blank" rel="noopener"/);
-  assert.match(standard, /border-radius:10px;background:#d62c2d;color:#ffffff;/);
+  assert.match(standard, /border-radius:999px;background:#1e2a38;color:#ffffff;/);
   assert.ok(standard.endsWith(">\n  Book now\n</a>"));
   const midnight = snippetFor(MIDNIGHT, "Book online");
   assert.match(midnight, /background:#e0aa55;color:#111111;/);

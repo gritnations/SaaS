@@ -599,8 +599,8 @@ function returnSection() {
         {},
         `We're confirming your booking with ${state.business.name} now. You'll get an email with the details and a link to change or cancel.`,
       ),
-      el("p", { class: "small" }, "Reference ", el("span", { class: "ref" }, r.reference)),
-      el("button", { type: "button", class: "btn ghost", onclick: restart }, "Book something else"),
+      el("p", { class: "ref-row" }, "Reference ", el("span", { class: "ref" }, r.reference)),
+      el("button", { type: "button", class: "btn", onclick: restart }, "Book something else"),
     );
   }
   return el(

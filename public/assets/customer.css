@@ -1,0 +1,241 @@
+/* The standard look of the customer pages (book and manage): the same design as the owner screens, light or dark
+   with the customer's device. Layout and components come from /assets/gn.css. A business's published look overrides
+   the roles below (see look.js), so the component rules here use only the roles, never the colours behind them.
+   ":host" is for the owner editor's preview, which draws these pages inside its own screen. */
+
+@font-face {
+  font-family: "Geist";
+  src: url("/assets/fonts/Geist-wght.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/assets/fonts/GeistMono-wght.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root,
+:host {
+  color-scheme: light dark;
+  --bg: #f5f7fa;
+  --card: #ffffff;
+  --border: #d5dce6;
+  --fg: #1e2a38;
+  --fg-soft: #4f5c6d;
+  --solid: #1e2a38;
+  --on-solid: #ffffff;
+  --solid-hover: #2c5f8a;
+  --ok-fg: #2f5e4e;
+  --ok-bg: #e4f0ea;
+  --error: #b42318;
+
+  --page-bg: var(--bg);
+  --glow: none;
+  --font: "Geist", system-ui, sans-serif;
+  --text: var(--fg);
+  --muted: var(--fg-soft);
+  --panel: var(--card);
+  --line: var(--border);
+  --line-strong: var(--border);
+  --edge: var(--border);
+  --edge-strong: var(--fg-soft);
+  --edge-ghost: var(--fg);
+  --edge-faint: var(--border);
+  --disabled-fg: var(--fg-soft);
+  --input-bg: var(--bg);
+  --radius: 12px;
+  --radius-lg: 20px;
+  --radius-btn: 999px;
+  --action: var(--solid);
+  --action-hover: var(--solid-hover);
+  --on-action: var(--on-solid);
+  --action-glow: transparent;
+  --action-glow-soft: transparent;
+  --select: var(--solid);
+  --on-select: var(--on-solid);
+  --on-select-sub: var(--on-solid);
+  --link: var(--fg);
+  --link-hover: var(--fg-soft);
+  --focus: var(--fg);
+  --focus-glow: color-mix(in srgb, var(--fg) 18%, transparent);
+  --card-bg: var(--card);
+  --card-fg: var(--fg);
+  --card-sub: var(--fg-soft);
+  --card-warn: var(--error);
+  --notice-bg: var(--card);
+  --tick-glow: transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root,
+  :host {
+    --bg: #0c0c0c;
+    --card: #161616;
+    --border: #262626;
+    --fg: #ededed;
+    --fg-soft: #8a8a8a;
+    --solid: #ededed;
+    --on-solid: #0c0c0c;
+    --solid-hover: #d9d9d9;
+    --ok-fg: #8fd1a9;
+    --ok-bg: #1b2a22;
+    --error: #ff8a80;
+  }
+}
+
+h1,
+h2 {
+  letter-spacing: -0.03em;
+}
+
+h2 {
+  font-weight: 600;
+}
+
+.top h1 {
+  font-weight: 600;
+}
+
+.top .badge {
+  border-radius: var(--radius);
+}
+
+.btn {
+  font-weight: 500;
+}
+
+.chip-btn {
+  border-color: var(--line);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.chip-btn:hover {
+  border-color: var(--text);
+}
+
+.eyebrow {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+}
+
+.panel {
+  padding: 24px;
+}
+
+.summary {
+  border: 1px solid var(--line);
+}
+
+.error {
+  color: var(--error);
+}
+
+.field input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+.foot {
+  border-top: 0;
+}
+
+.foot strong span {
+  color: var(--text);
+}
+
+/* No all-capital labels. */
+.steps li,
+.date .dow {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* A lighter lift for the summary that sticks to the bottom of a phone. */
+@media (max-width: 899px) {
+  .summary.sticky {
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.08);
+  }
+}
+
+/* Confirmation: one centred card. */
+
+.top:has(+ .page .done) {
+  justify-content: center;
+}
+
+.page.two-col:has(.done) {
+  grid-template-columns: minmax(0, 520px);
+  justify-content: center;
+  align-content: start;
+}
+
+.page:has(.done) {
+  padding-top: 32px;
+}
+
+.done {
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 32px 24px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  justify-items: center;
+  text-align: center;
+  gap: 18px;
+}
+
+.done .tick {
+  width: 64px;
+  height: 64px;
+  background: var(--ok-bg);
+  color: var(--ok-fg);
+  box-shadow: none;
+}
+
+.done p {
+  margin: 0;
+}
+
+.done .summary,
+.done .btn-row,
+.done > .btn {
+  justify-self: stretch;
+}
+
+.done .summary {
+  text-align: left;
+}
+
+.done > .chip-btn {
+  justify-self: center;
+}
+
+.done .ref-row {
+  justify-self: stretch;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.done .ref-row .ref {
+  color: var(--text);
+  font-family: "Geist Mono", ui-monospace, Consolas, monospace;
+  font-size: 15px;
+}

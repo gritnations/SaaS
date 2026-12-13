@@ -94,7 +94,7 @@ def test_the_default_look_is_the_customer_pages_own_colours() -> None:
 
     Otherwise the editor's starting point, its Reset and the fallback when branding ends would not match the page.
     """
-    css = (Path(__file__).resolve().parent.parent / "public" / "assets" / "gn.css").read_text(encoding="utf-8")
+    css = (Path(__file__).resolve().parent.parent / "public" / "assets" / "customer.css").read_text(encoding="utf-8")
 
     def colour(name: str) -> str:
         """Read one ``--name: #rrggbb;`` custom property from the stylesheet.
@@ -109,9 +109,9 @@ def test_the_default_look_is_the_customer_pages_own_colours() -> None:
         assert found is not None, name
         return found.group(1)
 
-    assert DEFAULT_LOOK.accent == colour("red")
-    assert DEFAULT_LOOK.background == colour("ink")
-    assert DEFAULT_LOOK.text == colour("text")
+    assert DEFAULT_LOOK.accent == colour("solid")
+    assert DEFAULT_LOOK.background == colour("bg")
+    assert DEFAULT_LOOK.text == colour("fg")
     assert (DEFAULT_LOOK.font, DEFAULT_LOOK.corners) == ("modern", "soft")
 
 
