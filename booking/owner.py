@@ -396,6 +396,7 @@ class OwnerServiceRecord(BaseModel):
         price_minor: Price in minor units.
         active: Whether customers can see and book it.
         sort_order: Display position.
+        online: Whether the service is held in an online meeting.
     """
 
     model_config = STRICT
@@ -406,6 +407,7 @@ class OwnerServiceRecord(BaseModel):
     price_minor: PriceMinor
     active: bool
     sort_order: SortOrder
+    online: bool = False
 
 
 class ServiceChanges(BaseModel):
@@ -417,6 +419,7 @@ class ServiceChanges(BaseModel):
         price_minor: Price in minor units.
         active: Whether customers can see and book it.
         sort_order: Display position.
+        online: Whether the service is held in an online meeting.
     """
 
     model_config = STRICT
@@ -426,6 +429,7 @@ class ServiceChanges(BaseModel):
     price_minor: PriceMinor | None = None
     active: bool | None = None
     sort_order: SortOrder | None = None
+    online: bool | None = None
 
 
 class HoursBlock(BaseModel):
@@ -592,7 +596,7 @@ _BOOKING_COLUMNS = (
 """The columns of an owner's booking, in the order of :class:`OwnerBooking`. A reminder counts as sent only for
 the booking's current start, because a move leaves the old send time behind. It counts as failed after
 :data:`booking.reminders.MAX_ATTEMPTS` tries, once the claim has been released."""
-_SERVICE_COLUMNS = "slug, name, duration_minutes, price_minor, active, sort_order"
+_SERVICE_COLUMNS = "slug, name, duration_minutes, price_minor, active, sort_order, online"
 _LISTED = (
     "NOT (b.status = 'expired' AND b.payment_status <> 'paid') "
     "AND NOT (b.status = 'pending_payment' AND b.hold_expires_at <= now())"
@@ -1632,8 +1636,8 @@ class OwnerService:
             with self._database.connection() as connection:
                 business = self._member_business(connection, account, slug)
                 row = connection.execute(
-                    "INSERT INTO services (business_id, slug, name, duration_minutes, price_minor, active, sort_order) "
-                    f"VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING {_SERVICE_COLUMNS}",
+                    "INSERT INTO services (business_id, slug, name, duration_minutes, price_minor, active, sort_order, online) "
+                    f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING {_SERVICE_COLUMNS}",
                     (
                         business.id,
                         service.slug,
@@ -1642,6 +1646,7 @@ class OwnerService:
                         service.price_minor,
                         service.active,
                         service.sort_order,
+                        service.online,
                     ),
                 ).fetchone()
         except errors.UniqueViolation:

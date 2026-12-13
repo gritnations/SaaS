@@ -96,7 +96,12 @@ TrialNotice = Literal["ended", "ending", "started"]
 
 _TRIAL_INCLUDES = {
     "starter": "Card payments, an earlier reminder, days off and booking rules",
-    "pro": "Everything in Starter, plus your own page design and website button",
+    "pro": "Everything in Starter, plus your own page design, website button and team access",
+}
+
+_TRIAL_SWITCHES_OFF = {
+    "starter": "The earlier reminder and your own page design",
+    "pro": "The earlier reminder, your own page design and team access",
 }
 
 
@@ -140,6 +145,7 @@ def trial_message(context: TrialContext) -> Message:
     local = context.ends_at.astimezone(ZoneInfo(context.time_zone))
     ends = f"{local.day} {local:%B %Y} at {clock_text(_minutes(local))}"
     plan = context.plan_name
+    off = _TRIAL_SWITCHES_OFF[context.plan]
     keep = f"Choose {plan} on your Plan page, {context.price} a month"
     if context.kind == "started":
         subject = f"Your {plan} trial has started"
@@ -158,8 +164,8 @@ def trial_message(context: TrialContext) -> Message:
             (f"To keep {plan}", keep),
             (
                 "If you do nothing",
-                "You move to the Free plan, free for ever. Your bookings and settings are kept; the earlier reminder "
-                "and your own page design switch off",
+                "You move to the Free plan, free for ever. Your bookings and settings are kept; "
+                f"{off[0].lower()}{off[1:]} switch off",
             ),
         ]
     else:
@@ -168,7 +174,7 @@ def trial_message(context: TrialContext) -> Message:
         rows = [
             ("Trial ended", ends),
             ("Kept", "Your bookings and settings"),
-            ("Switched off", "The earlier reminder and your own page design"),
+            ("Switched off", off),
             (f"To get {plan} back", keep),
         ]
     link = ("Open your Plan page", f"{context.owner_site}/app/plan/") if context.owner_site else None
@@ -319,7 +325,7 @@ class Context(BaseModel):
         business_slug: The business's public identifier.
         time_zone: IANA time zone for showing times.
         contact_email: Where the business gets its emails, or ``None``.
-        meeting_link: The business's meeting link, or ``None``.
+        meeting_link: This booking's own meeting link, else the business's, or ``None``.
         reference: Booking reference.
         service_name: The booked service.
         starts_at: Start, aware.
@@ -423,6 +429,21 @@ def payment_row(context: Context) -> tuple[str, str] | None:
     return None
 
 
+def customer_refund_text(amount: str) -> str:
+    """Tell a customer their card payment was refunded, including when they paid in another currency.
+
+    Args:
+        amount: The booking's price, in the business's currency.
+
+    Returns:
+        The text of the customer's refund row.
+    """
+    return (
+        f"Your card payment of {amount} has been refunded in full. If you paid in another currency, you get back the "
+        "full amount you paid in that currency. How soon it shows on your statement depends on your bank."
+    )
+
+
 def refund_row(context: Context, for_business: bool) -> tuple[str, str] | None:
     """Describe a refund of the card payment, for a booking its customer cancelled.
 
@@ -439,10 +460,7 @@ def refund_row(context: Context, for_business: bool) -> tuple[str, str] | None:
     amount = f"{symbol}{context.price_minor / 100:.2f}"
     if for_business:
         return ("Refund", f"The customer's card payment of {amount} was refunded in full. Nothing more to do.")
-    return (
-        "Refund",
-        f"Your card payment of {amount} has been refunded in full. How soon it shows on your statement depends on your bank.",
-    )
+    return ("Refund", customer_refund_text(amount))
 
 
 def when_text(context: Context) -> str:
@@ -950,13 +968,7 @@ def late_payment_messages(context: Context, refunded: bool) -> list[tuple[str, M
             f"Hello {context.customer_name}, your payment for this booking with {context.business_name} arrived after "
             "the time was booked by someone else, so the booking couldn't be confirmed."
         )
-        customer_rows = rows + [
-            (
-                "Refund",
-                f"Your card payment of {amount} has been refunded in full. How soon it shows on your statement "
-                "depends on your bank.",
-            )
-        ]
+        customer_rows = rows + [("Refund", customer_refund_text(amount))]
         footer = f"To book another time, reply to this email to reach {sentence_end(context.business_name)}"
         found.append(
             (
@@ -1076,7 +1088,8 @@ def site_url_from_environment(environ: Mapping[str, str], name: str = SITE_URL_E
 
 
 _CONTEXT_QUERY = (
-    "SELECT b.business_id::text, z.name, z.slug, z.time_zone, z.contact_email, z.meeting_link, b.reference, s.name, "
+    "SELECT b.business_id::text, z.name, z.slug, z.time_zone, z.contact_email, "
+    "COALESCE(b.meeting_url, z.meeting_link), b.reference, s.name, "
     "b.starts_at, b.ends_at, b.customer_name, b.customer_email, b.customer_phone, b.customer_note, b.cancelled_by, "
     "b.move_count, b.payment_status, b.price_minor, z.currency, z.reminder_note, b.cancelled_by_name, "
     "b.created_by_name, EXISTS (SELECT 1 FROM business_members m WHERE m.business_id = b.business_id "

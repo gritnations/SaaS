@@ -49,6 +49,8 @@ EXPECTED = {
     "reminder_tests": {"SELECT", "INSERT"},
     "email_caps": {"SELECT", "UPDATE"},
     "email_usage": {"SELECT", "INSERT", "UPDATE"},
+    "google_connections": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "google_sign_ins": {"SELECT", "INSERT", "DELETE"},
 }
 ALL_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 

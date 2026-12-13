@@ -40,6 +40,7 @@ from typing import Annotated, Any, Literal, Protocol, TypeVar
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
+from api import google as google_routes
 from api import team as team_routes
 from api.auth import TokenError, TokenVerifier
 from api.booking import PHONE_PATTERN, BookingBody, DayOut, IdempotencyKey, Slug, _slot_out
@@ -979,6 +980,7 @@ class ServiceRecordOut(BaseModel):
         price_minor: Price in minor units.
         active: Whether customers can see and book it.
         sort_order: Display position.
+        online: Whether the service is held in an online meeting.
     """
 
     slug: str
@@ -987,6 +989,7 @@ class ServiceRecordOut(BaseModel):
     price_minor: int
     active: bool
     sort_order: int
+    online: bool
 
 
 class ServiceCreateBody(BaseModel):
@@ -999,6 +1002,7 @@ class ServiceCreateBody(BaseModel):
         price_minor: Price in minor units. Paid services cannot be booked until payments exist.
         active: Whether customers can see and book it.
         sort_order: Display position.
+        online: Whether the service is held in an online meeting.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1009,6 +1013,7 @@ class ServiceCreateBody(BaseModel):
     price_minor: Price = 0
     active: bool = True
     sort_order: SortOrder = 0
+    online: bool = False
 
 
 class ServiceUpdateBody(BaseModel):
@@ -1020,6 +1025,7 @@ class ServiceUpdateBody(BaseModel):
         price_minor: Price in minor units.
         active: Whether customers can see and book it.
         sort_order: Display position.
+        online: Whether the service is held in an online meeting.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1029,6 +1035,7 @@ class ServiceUpdateBody(BaseModel):
     price_minor: Price | None = None
     active: bool | None = None
     sort_order: SortOrder | None = None
+    online: bool | None = None
 
 
 class HoursBlockBody(BaseModel):
@@ -1685,6 +1692,7 @@ def _service_out(service: OwnerServiceRecord) -> ServiceRecordOut:
         price_minor=service.price_minor,
         active=service.active,
         sort_order=service.sort_order,
+        online=service.online,
     )
 
 
@@ -1909,6 +1917,7 @@ def build_router(
     billing: Callable[[], BillingBackend | None] = lambda: None,
     looks: Callable[[], LookBackend | None] = lambda: None,
     teams: Callable[[], TeamBackend | None] = lambda: None,
+    google: Callable[[], google_routes.GoogleBackend | None] = lambda: None,
 ) -> APIRouter:
     """Build the owner routes.
 
@@ -1919,6 +1928,7 @@ def build_router(
         billing: Returns the plan billing service, or ``None`` when paid plans cannot be billed.
         looks: Returns the booking page look service, or ``None`` when the database is not configured.
         teams: Returns the team service, or ``None`` when the database is not configured.
+        google: Returns the Google connection service, or ``None`` when the database is not configured.
 
     Returns:
         The router, to be included in the API.
@@ -1973,6 +1983,7 @@ def build_router(
             return None
 
     team_routes.add_owner_routes(router, account, account_email, teams)
+    google_routes.add_owner_routes(router, account, google)
 
     def service() -> OwnerBackend:
         """Get the owner service, or answer 503 when there is none.
@@ -2238,6 +2249,7 @@ def build_router(
             price_minor=body.price_minor,
             active=body.active,
             sort_order=body.sort_order,
+            online=body.online,
         )
         return _service_out(answer(lambda: service().create_service(who, business, record)))
 
