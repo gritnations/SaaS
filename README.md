@@ -2,18 +2,18 @@
 
 Working repository for the standalone AI-powered scheduling, productivity and business-management SaaS.
 
-The project is in the **platform foundation stage**. A Python platform spine now exists. The existing booking engine is a reference implementation and an existing system. The multi-tenant SaaS has not been built.
+The project is in the **platform foundation stage**. A Python platform spine now exists. The multi-tenant SaaS has not been built.
 
 **Status:** platform spine only; no booking domain, tenancy or live payments on it
-**Last updated:** 2026-10-08
+**Last updated:** 2026-12-13
 
 ## Purpose
 
-The aim is to evaluate and develop the existing booking system into a standalone SaaS that can support multiple independent businesses.
+The aim is to build a standalone SaaS that can support multiple independent businesses.
 
 Scheduling and payments are the initial product foundation. Additional capabilities such as customer workflows, task management and AI assistance may be considered later, subject to customer validation and product decisions.
 
-The existing booking engine is a reference implementation and the pilot's existing system. It is not the SaaS architecture and is not being migrated.
+The product does not use Firebase. The earlier Firebase booking engine has been removed from this repository and remains only in Git history.
 
 ## What has been agreed
 
@@ -28,12 +28,10 @@ The charter, roles and workstreams live in the project tracker and are not dupli
 
 ## Current state
 
-* **Booking engine:** existing Firebase Cloud Functions + Firestore application with admin and customer interfaces and local demo support.
-* **Testing:** the existing engine has been tested locally; production deployment and live payment/email integrations remain outstanding.
 * **Python platform spine:** `main.py` → `api/main.py` → `postgres.py`, with health, readiness and metrics routes, a database boundary and a provider-neutral payment seam. Tested without a database. It has not been run against a real PostgreSQL server.
 * **SaaS on the platform:** not yet implemented. There is no booking domain on the platform.
 * **Multi-tenancy:** not yet implemented. The tenancy model is not decided.
-* **Architecture decision:** decided by the CTO. The platform is Python, an API and PostgreSQL. The Firebase engine stays as existing reference code.
+* **Architecture decision:** decided by the CTO. The platform is Python, an API and PostgreSQL. Firebase is not used.
 * **Payments:** the platform's payment boundary is provider-neutral. Paymob is the first provider and is not live. A secondary provider is a stub.
 * **Product scope:** first-release scope, target customer segments, product positioning and pricing remain subject to agreement.
 
@@ -52,20 +50,6 @@ Nothing beyond the agreed first-release scope should be treated as committed pro
 States the current platform direction, then keeps the earlier Firebase draft as a record of the alternative that was considered.
 
 **Status:** the direction is decided; the Firebase draft in it is not the platform architecture.
-
-### `schedule-booking/`
-
-The existing booking engine from which the SaaS work originated.
-
-It currently contains:
-
-* Firebase Cloud Functions
-* Firestore
-* administration functionality
-* customer-facing booking functionality
-* local demonstration support
-
-See [`schedule-booking/README.md`](schedule-booking/README.md) for the existing system and [`schedule-booking/SAAS_README.md`](schedule-booking/SAAS_README.md) for the current gap between the booking engine and a multi-tenant SaaS.
 
 ## Architecture status
 

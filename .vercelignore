@@ -3,7 +3,6 @@
 .env.*
 .venv/
 node_modules/
-schedule-booking/
 tests/
 .github/
 .mypy_cache/
