@@ -1,11 +1,12 @@
 """Tests for the limited database role the API is meant to connect as, against a real PostgreSQL database.
 
 Skipped unless ``BOOKING_TEST_DATABASE_URL`` is set. The database must have every migration applied,
-including 0014. The tests connect as the database owner and switch to ``app_api`` with ``SET ROLE``, so no
+including 0037. The tests connect as the database owner and switch to ``app_api`` with ``SET ROLE``, so no
 password for the limited role is needed, and everything the permission checks do is rolled back.
 
-What these tests establish: ``app_api`` holds exactly the table privileges the code uses and nothing more; it
-cannot create or drop anything, create roles, delete bookings, or read or change the email log beyond adding to
+What these tests establish: ``app_api`` holds exactly the table and column privileges the code uses and nothing
+more; it is a member of no role and owns nothing; the public roles reach no table; it cannot create or drop
+anything, create roles, delete bookings, or read or change the email log beyond adding to
 it; and the real service code (free booking, manage link, owner screens, days off, hours, sign-up, emails)
 works end to end when every statement runs as ``app_api``. They do not establish that the live API works with
 the new connection string: that is checked by hand on staging after the switch.
@@ -26,7 +27,15 @@ from test_signup_postgres import new
 
 from booking.manage import ManageService
 from booking.notify import Notifier
-from booking.owner import HoursBlock, OwnerService, OwnerServiceRecord, ServiceChanges, SettingsChanges
+from booking.owner import (
+    _REMINDER_COLUMNS,
+    _SETUP_STEPS,
+    HoursBlock,
+    OwnerService,
+    OwnerServiceRecord,
+    ServiceChanges,
+    SettingsChanges,
+)
 from booking.service import BookingRequest, BookingService
 from postgres import Database, DatabaseSettings, PgConnection
 
@@ -35,7 +44,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get(URL_ENV), reason=f"{URL_ENV} 
 ROLE = "app_api"
 EXPECTED = {
     "bookings": {"SELECT", "INSERT", "UPDATE"},
-    "businesses": {"SELECT", "INSERT", "UPDATE"},
+    "businesses": {"SELECT", "INSERT"},
     "services": {"SELECT", "INSERT", "UPDATE"},
     "business_members": {"SELECT", "INSERT", "DELETE"},
     "team_invitations": {"SELECT", "INSERT", "UPDATE"},
@@ -52,6 +61,17 @@ EXPECTED = {
     "google_connections": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "google_sign_ins": {"SELECT", "INSERT", "DELETE"},
 }
+# UPDATE on businesses is granted column by column (0037), so it does not show as a table privilege above.
+PAYMENT_COLUMNS = {"payments_enabled", "pay_online", "pay_at_venue", "payment_account_id"}
+PLAN_COLUMNS = {"plan", "plan_status", "plan_ends_at", "billing_subscription_id", "billing_customer_id"}
+BUSINESS_UPDATE_COLUMNS = (
+    set(SettingsChanges.model_fields)
+    | set(_REMINDER_COLUMNS.values())
+    | set(_SETUP_STEPS.values())
+    | {"setup_hidden"}
+    | PAYMENT_COLUMNS
+    | PLAN_COLUMNS
+)
 ALL_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 
 
@@ -114,11 +134,11 @@ def test_the_role_has_exactly_the_privileges_the_code_uses(
 def test_the_role_has_no_powers_beyond_its_tables(owner_connection: psycopg.Connection[tuple[object, ...]]) -> None:
     """It is not a superuser, cannot create roles or databases, and cannot create objects in the public schema."""
     row = owner_connection.execute(
-        "SELECT rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, rolcanlogin "
+        "SELECT rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, rolcanlogin, rolinherit "
         "FROM pg_roles WHERE rolname = %s",
         (ROLE,),
     ).fetchone()
-    assert row == (False, False, False, False, True, True)
+    assert row == (False, False, False, False, True, True, False)
     usage, create = owner_connection.execute(
         "SELECT has_schema_privilege(%s, 'public', 'USAGE'), has_schema_privilege(%s, 'public', 'CREATE')",
         (ROLE, ROLE),
@@ -139,6 +159,10 @@ def test_the_role_has_no_powers_beyond_its_tables(owner_connection: psycopg.Conn
         "UPDATE public.business_members SET role = role WHERE false",
         "UPDATE public.business_members SET user_id = user_id WHERE false",
         "UPDATE public.business_members SET business_id = business_id WHERE false",
+        "UPDATE public.businesses SET id = id WHERE false",
+        "UPDATE public.businesses SET slug = slug WHERE false",
+        "UPDATE public.businesses SET time_zone = time_zone WHERE false",
+        "UPDATE public.businesses SET currency = currency WHERE false",
         "ALTER TABLE public.bookings ADD COLUMN probe text",
         "CREATE TABLE public.probe (id int)",
         "CREATE ROLE probe_role",
@@ -170,6 +194,60 @@ def test_the_role_may_change_only_the_four_staff_switches(
     assert allowed == {"can_add_bookings", "can_cancel_refund", "can_request_payment", "can_manage_days_off"}
     as_limited(owner_connection)
     owner_connection.execute("UPDATE public.business_members SET can_add_bookings = can_add_bookings WHERE false")
+
+
+def test_the_role_may_change_only_the_business_columns_the_code_changes(
+    owner_connection: psycopg.Connection[tuple[object, ...]],
+) -> None:
+    """A settings field added in the code without a grant, or a grant nothing uses, shows up here."""
+    allowed = {
+        str(row[0])
+        for row in owner_connection.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' "
+            "AND table_name = 'businesses' AND has_column_privilege(%s, 'public.businesses', column_name, 'UPDATE')",
+            (ROLE,),
+        ).fetchall()
+    }
+    assert allowed == BUSINESS_UPDATE_COLUMNS
+    as_limited(owner_connection)
+    for column in sorted(allowed):
+        owner_connection.execute(f"UPDATE public.businesses SET {column} = {column} WHERE false")
+
+
+def test_the_role_is_a_member_of_no_role_and_owns_nothing(
+    owner_connection: psycopg.Connection[tuple[object, ...]],
+) -> None:
+    """It cannot switch to another role, and no database object belongs to it."""
+    memberships = owner_connection.execute(
+        "SELECT r.rolname FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid WHERE m.member = %s::regrole",
+        (ROLE,),
+    ).fetchall()
+    assert memberships == []
+    can_become = owner_connection.execute(
+        "SELECT rolname FROM pg_roles WHERE rolname <> %s AND pg_has_role(%s, oid, 'SET')", (ROLE, ROLE)
+    ).fetchall()
+    assert can_become == []
+    owned = owner_connection.execute(
+        "SELECT count(*) FROM pg_shdepend WHERE refclassid = 'pg_authid'::regclass "
+        "AND refobjid = %s::regrole AND deptype = 'o'",
+        (ROLE,),
+    ).fetchone()
+    assert owned == (0,)
+
+
+def test_the_public_roles_reach_no_table(owner_connection: psycopg.Connection[tuple[object, ...]]) -> None:
+    """Neither PUBLIC nor the roles a browser key maps to hold any privilege on a table or a column."""
+    granted = owner_connection.execute(
+        "SELECT c.relname, a.privilege_type FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "CROSS JOIN LATERAL ("
+        "SELECT grantee, privilege_type FROM aclexplode(c.relacl) "
+        "UNION ALL SELECT x.grantee, x.privilege_type FROM pg_attribute t CROSS JOIN LATERAL aclexplode(t.attacl) x "
+        "WHERE t.attrelid = c.oid) a "
+        "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f') "
+        "AND (a.grantee = 0 OR a.grantee IN "
+        "(SELECT oid FROM pg_roles WHERE rolname IN ('anon', 'authenticated')))"
+    ).fetchall()
+    assert granted == []
 
 
 def test_the_role_reads_every_row_despite_row_level_security(
