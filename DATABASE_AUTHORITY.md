@@ -14,7 +14,7 @@ checks the role against this list on a real PostgreSQL database.
 Ownership and migration are not yet separate roles.
 
 `app_api` can log in. It is not a superuser, cannot create roles or databases, does not replicate, does not inherit,
-is a member of no role, owns nothing and cannot create objects. It bypasses row-level security: there are no row
+is a member of no role, owns nothing and cannot create objects in the public schema. It bypasses row-level security: there are no row
 policies yet, so which business a request may reach is decided in the application code.
 
 ## What `app_api` may do
