@@ -619,6 +619,12 @@ def business_sender(business_name: str) -> str:
     return f"Sent by {PLATFORM_NAME} because {business_name} gets its booking emails at this address."
 
 
+_FONT = "Geist,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"
+_INK = "#1e2a38"
+_SOFT = "#4f5c6d"
+_BORDER = "#d5dce6"
+
+
 def _filled(rows: list[tuple[str, str | None]]) -> list[tuple[str, str]]:
     """Leave out the rows that have nothing to show.
 
@@ -641,17 +647,22 @@ def _rows_html(rows: list[tuple[str, str]]) -> str:
         The table markup.
     """
     cells = "".join(
-        f'<tr><td style="padding:4px 12px 4px 0;color:#595959">{html.escape(label)}</td>'
-        f'<td style="padding:4px 0"><strong>{html.escape(value)}</strong></td></tr>'
+        f'<tr><td style="padding:10px 16px 10px 0;border-top:1px solid {_BORDER};color:{_SOFT};'
+        f'vertical-align:top">{html.escape(label)}</td>'
+        f'<td style="padding:10px 0;border-top:1px solid {_BORDER};word-break:break-word">'
+        f"<strong>{html.escape(value)}</strong></td></tr>"
         for label, value in rows
     )
-    return f'<table style="border-collapse:collapse;font-size:15px">{cells}</table>'
+    return f'<table width="100%" style="border-collapse:collapse;font-size:15px;line-height:22px">{cells}</table>'
 
 
 def _page(
     title: str, intro: str, rows: list[tuple[str, str]], link: tuple[str, str] | None, footer: str, sender: str
 ) -> str:
     """Wrap an email body in simple, readable HTML, with a head that names its character set.
+
+    The layout matches the sign-in emails: a white card on a soft page, with styles on each element and
+    tables for the frame and the button, because many mail programs ignore anything else.
 
     Args:
         title: Heading, also the document's title. Escaped here.
@@ -667,21 +678,33 @@ def _page(
     button = ""
     if link is not None:
         button = (
-            f'<p style="margin:24px 0"><a href="{html.escape(link[1], quote=True)}" '
-            'style="background:#1f4e5f;color:#ffffff;padding:10px 18px;border-radius:8px;text-decoration:none">'
-            f"{html.escape(link[0])}</a></p>"
+            '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:24px"><tr>'
+            f'<td bgcolor="{_INK}" style="border-radius:999px">'
+            f'<a href="{html.escape(link[1], quote=True)}" style="display:inline-block;padding:13px 26px;'
+            'font-size:15px;font-weight:500;color:#ffffff;text-decoration:none">'
+            f"{html.escape(link[0])}</a></td></tr></table>"
         )
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<meta name="color-scheme" content="light">'
         f"<title>{html.escape(title)}</title></head>"
-        '<body style="font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;'
-        'max-width:560px;margin:0 auto;padding:24px">'
-        f'<h1 style="font-size:22px">{html.escape(title)}</h1><p>{html.escape(intro)}</p>'
-        f'{_rows_html(rows)}{button}<p style="color:#595959;font-size:13px">{html.escape(footer)}</p>'
-        '<p style="color:#595959;font-size:12px;border-top:1px solid #e0e0e0;padding-top:12px;margin-top:24px">'
-        f"{html.escape(sender)}</p>"
-        "</body></html>"
+        '<body style="margin:0;padding:0;background:#f5f7fa">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
+        f'style="background:#f5f7fa;font-family:{_FONT};color:{_INK}"><tr>'
+        '<td align="center" style="padding:32px 16px">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
+        'style="max-width:520px;text-align:left">'
+        f'<tr><td style="background:#ffffff;border:1px solid {_BORDER};border-radius:20px;padding:32px 28px">'
+        '<h1 style="margin:0 0 12px;font-size:24px;line-height:30px;font-weight:600;letter-spacing:-0.02em">'
+        f"{html.escape(title)}</h1>"
+        f'<p style="margin:0 0 20px;font-size:15px;line-height:24px;color:{_SOFT}">{html.escape(intro)}</p>'
+        f"{_rows_html(rows)}{button}"
+        f'<p style="margin:24px 0 0;font-size:13px;line-height:20px;color:{_SOFT}">{html.escape(footer)}</p>'
+        "</td></tr>"
+        f'<tr><td style="padding:16px 4px 0;font-size:12px;line-height:18px;color:{_SOFT}">'
+        f"{html.escape(sender)}</td></tr>"
+        "</table></td></tr></table></body></html>"
     )
 
 
