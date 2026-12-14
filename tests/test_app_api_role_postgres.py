@@ -18,6 +18,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date, time, timedelta
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -42,6 +43,7 @@ from postgres import Database, DatabaseSettings, PgConnection
 pytestmark = pytest.mark.skipif(not os.environ.get(URL_ENV), reason=f"{URL_ENV} is not set")
 
 ROLE = "app_api"
+REPORT = Path(__file__).resolve().parents[1] / "scripts" / "check_database_authority.sql"
 EXPECTED = {
     "bookings": {"SELECT", "INSERT", "UPDATE"},
     "businesses": {"SELECT", "INSERT"},
@@ -97,8 +99,61 @@ def as_limited(connection: psycopg.Connection[tuple[object, ...]]) -> None:
     Args:
         connection: The owner's connection.
     """
-    connection.execute(f"GRANT {ROLE} TO CURRENT_USER WITH SET TRUE")
     connection.execute(f"SET LOCAL ROLE {ROLE}")
+
+
+def report_rows(connection: psycopg.Connection[tuple[object, ...]]) -> list[tuple[object, ...]]:
+    """Run every query of the authority report in the open transaction.
+
+    Args:
+        connection: The owner's connection.
+
+    Returns:
+        The rows of all the queries together.
+    """
+    lines = REPORT.read_text(encoding="utf-8").splitlines()
+    sql = "\n".join(line for line in lines if not line.startswith("--"))
+    rows: list[tuple[object, ...]] = []
+    for statement in (part.strip() for part in sql.split(";")):
+        if statement and not statement.startswith(("BEGIN", "ROLLBACK")):
+            rows += connection.execute(statement.encode()).fetchall()
+    return rows
+
+
+def test_the_migration_user_may_already_switch_to_the_role(
+    owner_connection: psycopg.Connection[tuple[object, ...]],
+) -> None:
+    """0014 grants this, so the tests switch roles without granting anything themselves."""
+    row = owner_connection.execute(
+        "SELECT bool_or(set_option) FROM pg_auth_members "
+        "WHERE roleid = %s::regrole AND member = current_user::regrole",
+        (ROLE,),
+    ).fetchone()
+    assert row == (True,)
+
+
+def test_the_authority_report_shows_grants_nobody_decided_on(
+    owner_connection: psycopg.Connection[tuple[object, ...]],
+) -> None:
+    """Unexpected grants and memberships appear in the report. All of it is rolled back."""
+    helper = f"probe_{secrets.token_hex(4)}"
+    for statement in (
+        f"CREATE ROLE {helper} NOLOGIN",
+        f"GRANT DELETE ON public.bookings TO {helper}",
+        f"GRANT {helper} TO {ROLE} WITH INHERIT TRUE, SET FALSE",
+        "GRANT SELECT ON public.email_log TO PUBLIC",
+        "GRANT UPDATE (slug) ON public.businesses TO PUBLIC",
+        f"GRANT SELECT ON public.time_off TO {ROLE} WITH GRANT OPTION",
+    ):
+        owner_connection.execute(statement.encode())
+    rows = report_rows(owner_connection)
+    assert ("PUBLIC", "email_log", None, "SELECT") in rows
+    assert ("PUBLIC", "businesses", "slug", "UPDATE") in rows
+    assert any(row[:3] == (ROLE, "time_off", None) and "SELECT (may grant it on)" in str(row[3]) for row in rows)
+    assert any(row[:2] == (helper, ROLE) and row[3:] == (False, True, False) for row in rows)
+    writes = {(row[0], row[1]): row[2:] for row in rows if len(row) == 5 and row[0] == ROLE}
+    assert "DELETE" in str(writes[(ROLE, "bookings")][0])
+    assert "slug" in str(writes[(ROLE, "businesses")][2])
 
 
 def test_the_role_has_exactly_the_privileges_the_code_uses(
@@ -270,7 +325,6 @@ class LimitedDatabase(Database):
             A typed psycopg connection.
         """
         with super().connection() as connection:
-            connection.execute(f"GRANT {ROLE} TO CURRENT_USER WITH SET TRUE")
             connection.execute(f"SET LOCAL ROLE {ROLE}")
             yield connection
 

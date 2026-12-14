@@ -52,7 +52,8 @@ adds a `businesses` column the API changes grants update on that column. Add bot
 
 ## Checking the privileges yourself
 
-Run `scripts/check_database_authority.sql` as the database owner. It only reads.
+Run `scripts/check_database_authority.sql` as the database owner. It only reads. It shows role memberships with what
+each allows, every grant written on a table, view or column, and what each role can actually write.
 
 ```bash
 psql "<owner connection string>" -f scripts/check_database_authority.sql
