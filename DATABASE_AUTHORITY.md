@@ -1,27 +1,57 @@
 # Database authority
 
-What each database role may do, and why. The migrations are the source; `tests/test_app_api_role_postgres.py`
-checks the role against this list on a real PostgreSQL database.
+What each database role may do, and why. This is the one register of database access: a role, grant or bypass is
+recorded here and nowhere else, and other sections and documents point here.
 
-## Roles
+Three kinds of fact are kept apart:
 
-| Authority | Role today         | What it does                                                          |
-| --------- | ------------------ | --------------------------------------------------------------------- |
-| Ownership | the database owner | Owns the tables                                                       |
-| Migration | the database owner | Applies `migrations/` with `scripts/migrate.py`                       |
-| Runtime   | `app_api`          | The API's connection: reads and changes rows, within the grants below |
+- **The repository contract.** What `migrations/` builds. CI and local test databases hold exactly this, and
+  `tests/test_app_api_role_postgres.py` checks `app_api` against it on a real PostgreSQL database. Everything in "The
+  register" below is the repository contract.
+- **The deployed state.** What a hosted database actually holds. It is not recorded here: see "Deployed state".
+- **Proposed.** In no database and in no merged migration. Listed under "Proposed changes".
+
+## The register
+
+### Every role, as the migrations build it
+
+| Role                    | Who uses it                                                     | Read             | Write                           | Execute                                                                    | Inherited access and switching                                                                  | Row security                            |
+| ----------------------- | --------------------------------------------------------------- | ---------------- | ------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------- |
+| The database owner      | `scripts/migrate.py`, and people administering the database     | every table      | every table; changes the schema | every function it owns                                                     | owns every object the migrations create; may switch to `app_api` but does not inherit it (0014) | bypasses, as the owner                  |
+| `app_api`               | the API, through `DATABASE_URL`                                 | the tables below | the tables below                | four lookups (0039), listed below; may use the schema `app_private` (0038) | member of no role; does not inherit (0037)                                                      | bypasses, until the last part of step 2 |
+| `PUBLIC`                | every role                                                      | no table         | no table                        | no function in `app_private` (0038)                                        | none                                                                                            | not applicable                          |
+| `anon`, `authenticated` | the hosting provider's Data API; this platform does not call it | no table         | no table                        | no function in `app_private`                                               | none                                                                                            | applies; no policies, so no rows        |
+
+Every migration that adds a table revokes all rights on it from `anon` and `authenticated`. Every table has row
+security turned on and no policies yet.
+
+The hosting provider creates further roles of its own, including `service_role` and `authenticator`. The migrations
+neither grant nor revoke them anything, so the repository contract says nothing about them. What they hold on a
+hosted database is part of the deployed state.
 
 Ownership and migration are not yet separate roles.
 
 `app_api` can log in. It is not a superuser, cannot create roles or databases, does not replicate, does not inherit,
-is a member of no role, owns nothing and cannot create objects in the public schema. It bypasses row-level security: there are no row
-policies yet, so which business a request may reach is decided in the application code.
+is a member of no role, owns nothing and cannot create objects in the public schema. It bypasses row-level security:
+there are no row policies yet, so which business a request may reach is decided in the application code.
 
-## What `app_api` may do
+### What `app_api` may run
+
+| Lookup                       | Granted in |
+| ---------------------------- | ---------- |
+| `business_id_for_member`     | 0039       |
+| `business_ids_for_user`      | 0039       |
+| `business_id_for_invitation` | 0039       |
+| `business_id_for_slug`       | 0039       |
+
+These grants are in the code. Like every grant here, each counts as deployed only once it has been checked on that
+database; see "Deployed state". No other function in `app_private` is granted to any role.
+
+### What `app_api` may do on each table
 
 | Table                | Privileges                                           | Why                                                   |
 | -------------------- | ---------------------------------------------------- | ----------------------------------------------------- |
-| `businesses`         | select, insert; update on listed columns             | Sign-up creates one; settings, plans and payments     |
+| `businesses`         | select, insert; update on listed columns (0037)      | Sign-up creates one; settings, plans and payments     |
 | `business_members`   | select, insert, delete; update on the staff switches | Sign-up, joining and removing staff                   |
 | `team_invitations`   | select, insert, update                               | Inviting staff                                        |
 | `services`           | select, insert, update                               | The owner's services                                  |
@@ -41,9 +71,48 @@ policies yet, so which business a request may reach is decided in the applicatio
 | `schema_migrations`  | none                                                 | The migration record                                  |
 
 The `businesses` columns it may update are listed in `migrations/0037_app_api_authority.sql`. The identifier, `slug`,
-`time_zone` and `currency` are not among them.
+`time_zone` and `currency` are not among them. Before 0037 is applied, `app_api` may update every column of
+`businesses` and still inherits roles it is granted.
 
-The public roles (`PUBLIC`, `anon`, `authenticated`) hold no table or column privilege.
+### Standing limits
+
+These hold for every future grant. The tests in `tests/test_business_lookups_postgres.py` fail if either lookup is
+granted to `app_api`.
+
+- `app_api`, the web login, may **never** run `all_business_ids`. Only a separate login for the scheduled jobs may.
+- Whether `app_api` may run `google_account_in_use` is **undecided**. It is not granted until a caller and a written
+  reason are agreed; see "The Google account rule".
+
+### Proposed changes
+
+None of these is in a migration yet.
+
+| Change                                                                                                | Role      | Status                                       |
+| ----------------------------------------------------------------------------------------------------- | --------- | -------------------------------------------- |
+| May run `business_id_for_booking`, `business_id_for_booking_reference` and `business_id_for_checkout` | `app_api` | with the public pages change; not written    |
+| May run `business_id_for_payment_account` and `business_id_for_payment`                               | `app_api` | with the payment notices change; not written |
+| A separate login for the scheduled jobs, the only role that may run `all_business_ids`                | new       | not decided                                  |
+| Row policies on each business table, reading the setting `app.business_id`                            | `app_api` | a later part of step 2                       |
+| Stop bypassing row security                                                                           | `app_api` | the last part of step 2, after the policies  |
+| Separate roles for ownership and migration                                                            | new       | not decided                                  |
+
+## Deployed state
+
+A hosted database holds the repository contract only for the migrations it has applied. A grant counts as deployed
+only once it has been checked on that database. Matching counts of readable or writable tables do not verify column
+grants.
+
+The deployed state of each hosted database is recorded in the private project tracker, with the date and the query
+used: applied migrations, the rights of the provider's own roles, default privileges and any open exposure. This
+public repository does not record them.
+
+### Database roles and API keys
+
+A role's rights in SQL are not the same as what one of the hosting provider's API keys can do. A key reaches the
+database only through the provider's Data API, which signs in as `authenticator` and switches to `anon`,
+`authenticated` or `service_role`. It reaches only the schemas the Data API exposes. Whether the Data API is on,
+which schemas it exposes and who holds the keys are project settings, not migrations, so they belong to the deployed
+state.
 
 ## The private lookups
 
@@ -52,9 +121,8 @@ holds before it knows the business (a web address name, an invitation secret, a 
 only. They run with the owner's rights and an empty search path. They exist so that, once row policies apply to
 `app_api`, it can still start from those values without reading another business's rows.
 
-**Only the lookups named in the table below are granted, and only to `app_api`.** `app_api` may use the schema, which
-every grant needs and which exposes nothing alone. A migration grants a lookup to `app_api` only when it adds the lookup's first caller, and the reason
-is written in the table below in the same pull request. `GRANTED_TO_APP_API` in
+Which role may run each lookup is in the register above, including the standing limits. A migration grants a lookup
+only when it adds the lookup's first caller, and the register and the table below change in the same pull request. `GRANTED_TO_APP_API` in
 `tests/test_business_lookups_postgres.py` names exactly the granted lookups and the test fails on any other.
 
 A caller that has a lookup's answer names the business for the transaction with `postgres.set_business`. The signed-in
@@ -74,22 +142,21 @@ Current intent, until the architecture owner decides otherwise:
   planned. Before any such change, a login that does not skip row security must be shown refusing another
   business's rows on each affected path, and the new route must make the same decisions as the checks it replaces.
 
-### Who may call each lookup, and why
+### Who calls each lookup, and why
 
-| Lookup                                                                                     | Caller                                                                                               | Why it is needed                                                 | Web login     | Granted in                               |
-| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------- | ---------------------------------------- |
-| `business_id_for_member`                                                                   | owner, billing and payment screens                                                                   | find the business a signed-in member belongs to                  | yes           | 0039                                     |
-| `business_ids_for_user`                                                                    | the business list; the sign-up check that an account has no business yet                             | what a signed-in account belongs to                              | yes           | 0039                                     |
-| `business_id_for_invitation`                                                               | invitation preview and accept                                                                        | route a link to its business                                     | yes           | 0039                                     |
-| `business_id_for_slug`                                                                     | sign-up (is the name free); the public booking page                                                  | a web address name names one business                            | yes           | 0039 (sign-up); the public page later    |
-| `business_id_for_booking`, `business_id_for_booking_reference`, `business_id_for_checkout` | customer manage page; checkout return                                                                | the customer holds only an identifier, a reference or a checkout | yes           | not yet                                  |
-| `business_id_for_payment_account`, `business_id_for_payment`                               | payment notices                                                                                      | the notice carries a payment account or payment, not a business  | yes           | not yet                                  |
-| `all_business_ids`                                                                         | reminder and trial-email jobs                                                                        | visit each business, one at a time                               | no: jobs only | not until a login for the jobs exists    |
-| `google_account_in_use`                                                                    | Google disconnect (the check is not needed if the Google account rule below is enforced by an index) | do not revoke a Google grant another business still uses         | undecided     | not until a caller and reason are agreed |
+| Lookup                                                                                     | Caller                                                                                               | Why it is needed                                                 |
+| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `business_id_for_member`                                                                   | owner, billing and payment screens                                                                   | find the business a signed-in member belongs to                  |
+| `business_ids_for_user`                                                                    | the business list; the sign-up check that an account has no business yet                             | what a signed-in account belongs to                              |
+| `business_id_for_invitation`                                                               | invitation preview and accept                                                                        | route a link to its business                                     |
+| `business_id_for_slug`                                                                     | sign-up (is the name free); the public booking page                                                  | a web address name names one business                            |
+| `business_id_for_booking`, `business_id_for_booking_reference`, `business_id_for_checkout` | customer manage page; checkout return                                                                | the customer holds only an identifier, a reference or a checkout |
+| `business_id_for_payment_account`, `business_id_for_payment`                               | payment notices                                                                                      | the notice carries a payment account or payment, not a business  |
+| `all_business_ids`                                                                         | reminder and trial-email jobs                                                                        | visit each business, one at a time                               |
+| `google_account_in_use`                                                                    | Google disconnect (the check is not needed if the Google account rule below is enforced by an index) | do not revoke a Google grant another business still uses         |
 
-"Not yet" means proposed: the caller is named from the code, and the grant arrives with the pull request that wires
-the caller in. A number is the migration that granted it. A check across every business, such as `google_account_in_use`, needs a specific written reason
-before it is granted to the web login.
+`all_business_ids` is never granted to the web login; see "Standing limits". `google_account_in_use` checks across
+every business, so it needs a specific written reason before it is granted to the web login.
 
 ### Not yet covered: the staff invitation address check
 
@@ -119,10 +186,12 @@ successful acceptance after the expiry, and expiry does not cover a withdrawn in
 refuse an expired pending invitation, a withdrawn one, and any account other than the one that accepted. When the
 lookup is wired in, tests must show that.
 
-## Adding a table or a column
+## Changing authority
 
-A migration that adds a table grants `app_api` only what the code uses, and revokes the public roles. A migration that
-adds a `businesses` column the API changes grants update on that column. Add both to the test.
+A pull request that changes what any role may do updates the register in the same change, and says which rows it
+changes and why. A migration that adds a table grants `app_api` only what the code uses, and revokes the public
+roles. A migration that adds a `businesses` column the API changes grants update on that column. Add both to the
+test.
 
 ## Checking the privileges yourself
 
