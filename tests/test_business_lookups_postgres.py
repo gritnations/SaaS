@@ -2,12 +2,13 @@
 
 Skipped unless ``BOOKING_TEST_DATABASE_URL`` is set. The database must have every migration applied, including
 0038. The tests connect as the database owner, create two businesses with their rows, and call each lookup as
-``app_api`` with ``SET ROLE``. Everything is rolled back.
+``app_api`` with ``SET ROLE``, after granting it the functions inside the transaction. Everything is rolled back.
 
 What these tests establish: each lookup returns the identifier of the right business and nothing else, an unknown
-value gives nothing, only ``app_api`` may use the schema and run the functions, each function runs with the owner's
-rights and a fixed search path, and a role that does not skip row security can still use them while it cannot read
-the tables. They do not establish that the program uses the lookups: nothing calls them yet.
+value gives nothing, no role may run a lookup until a migration grants it (and ``GRANTED_TO_APP_API`` names exactly
+those grants), each function runs with the owner's rights and a fixed search path, and a role that does not skip row
+security can still use them while it cannot read the tables. They do not establish that the program uses the
+lookups: nothing calls them yet.
 """
 
 import hashlib
@@ -18,6 +19,7 @@ from dataclasses import dataclass
 
 import psycopg
 import pytest
+from psycopg import sql
 from test_app_api_role_postgres import ROLE, as_limited, owner_connection  # noqa: F401
 from test_manage_postgres import URL_ENV
 
@@ -37,6 +39,11 @@ FUNCTIONS = {
     "business_ids_for_user",
     "google_account_in_use",
 }
+
+GRANTED_TO_APP_API: set[str] = set()
+"""The lookups that ``app_api`` may run. A migration that adds a caller grants its lookup and adds the name here, with
+the reason in DATABASE_AUTHORITY.md. ``all_business_ids`` stays out until a login for the background jobs exists,
+and ``google_account_in_use`` until the cross-business check has an agreed caller and reason."""
 
 Connection = psycopg.Connection[tuple[object, ...]]
 
@@ -130,6 +137,15 @@ def make_tenant(connection: Connection) -> Tenant:
     return Tenant(business, slug, user, booking, reference, checkout, payment, account, token_hash, google_email)
 
 
+def allow_every_lookup(connection: Connection) -> None:
+    """Grant ``app_api`` every lookup, inside the test's transaction, so a lookup can be run as that role.
+
+    Args:
+        connection: The owner's connection, in a transaction that is rolled back.
+    """
+    connection.execute(f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {SCHEMA} TO {ROLE}")
+
+
 def ask(connection: Connection, call: str, *arguments: object) -> list[object]:
     """Run one lookup as the limited role and return the first column of every row.
 
@@ -141,8 +157,9 @@ def ask(connection: Connection, call: str, *arguments: object) -> list[object]:
     Returns:
         The values returned.
     """
-    marks = ", ".join(["%s"] * len(arguments))
-    rows = connection.execute(f"SELECT {SCHEMA}.{call}({marks})", arguments).fetchall()
+    marks = sql.SQL(", ").join([sql.Placeholder()] * len(arguments))
+    statement = sql.SQL("SELECT {}.{}({})").format(sql.Identifier(SCHEMA), sql.Identifier(call), marks)
+    rows = connection.execute(statement, arguments).fetchall()
     return [row[0] for row in rows]
 
 
@@ -150,6 +167,7 @@ def test_each_lookup_finds_its_own_business_and_not_the_other(owner_connection: 
     """Starting from a value of business A gives A, and a value of business B gives B."""
     a = make_tenant(owner_connection)
     b = make_tenant(owner_connection)
+    allow_every_lookup(owner_connection)
     as_limited(owner_connection)
     for tenant in (a, b):
         wanted = uuid.UUID(tenant.id)
@@ -170,6 +188,7 @@ def test_a_value_of_one_business_does_not_reach_another(owner_connection: Connec
     """A member of A is not found as a member of B, and a payment is found only with its own account."""
     a = make_tenant(owner_connection)
     b = make_tenant(owner_connection)
+    allow_every_lookup(owner_connection)
     as_limited(owner_connection)
     assert ask(owner_connection, "business_id_for_member", b.slug, a.user) == [None]
     assert ask(owner_connection, "business_id_for_payment", a.payment, b.account) == [None]
@@ -177,6 +196,7 @@ def test_a_value_of_one_business_does_not_reach_another(owner_connection: Connec
 
 def test_an_unknown_value_gives_nothing(owner_connection: Connection) -> None:  # noqa: F811
     """Every lookup answers with no row, a null or false for a value nothing has."""
+    allow_every_lookup(owner_connection)
     as_limited(owner_connection)
     nothing = str(uuid.uuid4())
     assert ask(owner_connection, "business_id_for_slug", "no-such-business") == [None]
@@ -206,10 +226,11 @@ def test_the_schema_holds_exactly_these_functions_and_returns_identifiers_only(
     assert all(row[3] == ['search_path=""'] for row in rows), "every lookup has a fixed, empty search path"
 
 
-def test_only_the_limited_role_may_use_the_schema_and_the_functions(
+def test_no_role_may_run_a_lookup_except_the_named_grants(
     owner_connection: Connection,  # noqa: F811
 ) -> None:
-    """PUBLIC and the browser-facing roles cannot see the schema or run a lookup; the limited role can."""
+    """PUBLIC and the browser-facing roles cannot see the schema or run a lookup; the limited role runs only the
+    lookups named in GRANTED_TO_APP_API, and may use the schema but not create in it."""
     for role in ("anon", "authenticated", "public"):
         schema_usage = owner_connection.execute(
             "SELECT has_schema_privilege(%s, %s, 'USAGE')", (role, SCHEMA)
@@ -224,10 +245,29 @@ def test_only_the_limited_role_may_use_the_schema_and_the_functions(
         for role in ("anon", "authenticated", "public", ROLE)
     }
     assert allowed["anon"] == allowed["authenticated"] == allowed["public"] == []
-    assert {row[0] for row in allowed[ROLE]} == FUNCTIONS
+    assert {row[0] for row in allowed[ROLE]} == GRANTED_TO_APP_API
+    assert owner_connection.execute("SELECT has_schema_privilege(%s, %s, 'USAGE')", (ROLE, SCHEMA)).fetchone() == (
+        True,
+    )
     assert owner_connection.execute("SELECT has_schema_privilege(%s, %s, 'CREATE')", (ROLE, SCHEMA)).fetchone() == (
         False,
     )
+
+
+def test_the_two_lookups_that_cross_every_business_are_not_granted_to_the_web_role(
+    owner_connection: Connection,  # noqa: F811
+) -> None:
+    """The list of every business and the Google account check stay ungranted until their callers are agreed.
+
+    The list of every business is for background jobs and needs a login of their own; the Google account check
+    needs an agreed caller and reason. This fails if either is granted to the web role before then.
+    """
+    for call in ("all_business_ids()", "google_account_in_use(text)"):
+        granted = owner_connection.execute(
+            "SELECT has_function_privilege(%s, %s, 'EXECUTE')", (ROLE, f"{SCHEMA}.{call}")
+        ).fetchone()
+        assert granted == (False,), call
+    assert not {"all_business_ids", "google_account_in_use"} & GRANTED_TO_APP_API
 
 
 def test_the_lookups_work_for_a_role_that_does_not_skip_row_security(
