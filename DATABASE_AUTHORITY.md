@@ -49,10 +49,61 @@ The public roles (`PUBLIC`, `anon`, `authenticated`) hold no table or column pri
 
 Migration 0038 adds the schema `app_private` with eleven functions. Each finds a business from something the program
 holds before it knows the business (a web address name, an invitation secret, a checkout) and returns identifiers
-only. They run with the owner's rights and an empty search path. Only `app_api` may use the schema or run them.
-The signed-in screens, sign-up and invitation links call them, then name the business for the transaction with
-`postgres.set_business`. The public booking pages, jobs, payment notices and emails do not yet. They exist so that, once row policies apply to `app_api`, it can still start from those
-values without reading another business's rows.
+only. They run with the owner's rights and an empty search path. They exist so that, once row policies apply to
+`app_api`, it can still start from those values without reading another business's rows.
+
+**Only the lookups named in the table below are granted, and only to `app_api`.** `app_api` may use the schema, which
+every grant needs and which exposes nothing alone. A migration grants a lookup to `app_api` only when it adds the lookup's first caller, and the reason
+is written in the table below in the same pull request. `GRANTED_TO_APP_API` in
+`tests/test_business_lookups_postgres.py` names exactly the granted lookups and the test fails on any other.
+
+A caller that has a lookup's answer names the business for the transaction with `postgres.set_business`. The signed-in
+screens, sign-up and invitation links do so. The public booking pages, jobs, payment notices and emails do not yet.
+
+### Who may call each lookup, and why
+
+| Lookup                                                                                     | Caller                                                                                               | Why it is needed                                                 | Web login     | Granted in                               |
+| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------- | ---------------------------------------- |
+| `business_id_for_member`                                                                   | owner, billing and payment screens                                                                   | find the business a signed-in member belongs to                  | yes           | 0039                                     |
+| `business_ids_for_user`                                                                    | the business list; the sign-up check that an account has no business yet                             | what a signed-in account belongs to                              | yes           | 0039                                     |
+| `business_id_for_invitation`                                                               | invitation preview and accept                                                                        | route a link to its business                                     | yes           | 0039                                     |
+| `business_id_for_slug`                                                                     | sign-up (is the name free); the public booking page                                                  | a web address name names one business                            | yes           | 0039 (sign-up); the public page later    |
+| `business_id_for_booking`, `business_id_for_booking_reference`, `business_id_for_checkout` | customer manage page; checkout return                                                                | the customer holds only an identifier, a reference or a checkout | yes           | not yet                                  |
+| `business_id_for_payment_account`, `business_id_for_payment`                               | payment notices                                                                                      | the notice carries a payment account or payment, not a business  | yes           | not yet                                  |
+| `all_business_ids`                                                                         | reminder and trial-email jobs                                                                        | visit each business, one at a time                               | no: jobs only | not until a login for the jobs exists    |
+| `google_account_in_use`                                                                    | Google disconnect (the check is not needed if the Google account rule below is enforced by an index) | do not revoke a Google grant another business still uses         | undecided     | not until a caller and reason are agreed |
+
+"Not yet" means proposed: the caller is named from the code, and the grant arrives with the pull request that wires
+the caller in. A number is the migration that granted it. A check across every business, such as `google_account_in_use`, needs a specific written reason
+before it is granted to the web login.
+
+### Not yet covered: the staff invitation address check
+
+Sending a staff invitation checks that the address is not already linked to any business or invitation
+(`booking/team.py`). That reads across every business and no lookup covers it. While `app_api` skips row security it
+works. Before it stops skipping, the check needs its own lookup or another way to hold across businesses, and a
+specific written reason before it is granted to the web login. It is not granted or built here.
+
+### The Google account rule
+
+Today each business links at most one Google account (one row per business), and nothing stops the same Google
+account being linked to several businesses. The intended rule is different: **a Google account can be linked to only
+one business**. "Each business links one Google account" already holds and is not the rule being added.
+
+Enforcing the intended rule belongs to the pull request that wires the connection flow. Proposed: a unique index on
+the lower-cased account email. PostgreSQL does not filter a unique index by row security, so it holds across
+businesses without any lookup, and a disconnect then never needs to ask whether another business uses the account.
+Any duplicates already in a database must be checked before the index is added. Until then `google_account_in_use`
+stays ungranted, and if the index makes it unnecessary it is removed rather than granted.
+
+### The invitation lookup routes; it does not authorise
+
+`business_id_for_invitation` finds the business an invitation secret belongs to, whatever the invitation's state: it
+may answer for an expired or withdrawn one. It decides where the request goes, not whether acceptance is allowed.
+It is deliberately not filtered by expiry: that would stop the account that already accepted from repeating a
+successful acceptance after the expiry, and expiry does not cover a withdrawn invitation. Acceptance itself must
+refuse an expired pending invitation, a withdrawn one, and any account other than the one that accepted. When the
+lookup is wired in, tests must show that.
 
 ## Adding a table or a column
 

@@ -9,8 +9,10 @@
 -- rights (so they still work once the API's role no longer skips row security) and have a fixed search path, so a
 -- caller cannot redirect what they read.
 --
--- Nothing calls them yet and no privilege on a table changes. app_api is the only role that may use the schema
--- and run the functions; PostgreSQL would otherwise let every role run a new function, so that is revoked.
+-- Nothing calls them yet and no privilege on a table changes. No role may run a function yet: PostgreSQL would
+-- otherwise let every role run a new function, so that is revoked, and each function is granted to app_api by the
+-- migration that adds its first caller, with the reason written in DATABASE_AUTHORITY.md. app_api may use the
+-- schema, which every such grant needs and which exposes nothing on its own.
 --
 -- Everything, including the ledger row, is in one DO block, so it succeeds or fails together whichever tool
 -- applies the file.
@@ -74,7 +76,6 @@ BEGIN
         AS $body$ SELECT EXISTS (SELECT 1 FROM public.google_connections WHERE lower(account_email) = lower(p_email)) $body$;
 
     REVOKE ALL ON ALL FUNCTIONS IN SCHEMA app_private FROM PUBLIC;
-    GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA app_private TO app_api;
 
     INSERT INTO schema_migrations (version) VALUES ('0038_business_lookups');
 END

@@ -642,6 +642,25 @@ def test_an_expired_link_is_refused_and_sending_again_replaces_it(shop: Shop) ->
         shop.team.resend(shop.owner, shop.slug, pending.invitation_id)
 
 
+def test_only_the_accepting_account_can_repeat_an_acceptance_after_the_link_runs_out(shop: Shop) -> None:
+    """The invitation lookup does not filter by expiry, so the repeat is decided by accept: only the account that
+    accepted gets the business again, and every other account is refused."""
+    address = f"sam-{secrets.token_hex(3)}@example.com"
+    shop.team.invite(shop.owner, shop.slug, "Sam Staff", address)
+    secret = link_secret(shop.mailer)
+    account = str(uuid.uuid4())
+    assert shop.team.accept(account, address, secret) == shop.slug
+    with shop.database.connection() as connection:
+        connection.execute(
+            "UPDATE team_invitations SET expires_at = now() - interval '1 hour' WHERE accepted_by = %s", (account,)
+        )
+    assert shop.team.accept(account, address, secret) == shop.slug
+    with pytest.raises(InvalidChangeError):
+        shop.team.accept(str(uuid.uuid4()), address, secret)
+    with pytest.raises(PermissionDeniedError):
+        shop.team.accept(str(uuid.uuid4()), "someone@example.com", secret)
+
+
 def test_a_cancelled_invitation_stops_working(shop: Shop) -> None:
     """Withdrawing it makes the link fail, and the address can be invited again."""
     address = f"sam-{secrets.token_hex(3)}@example.com"
