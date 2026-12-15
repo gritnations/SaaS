@@ -1166,7 +1166,13 @@ class OwnerService:
                     "WHERE m.user_id = %s AND b.id = %s",
                     (account, business_id),
                 ).fetchall()
-        rows.sort(key=lambda r: (r[1].casefold(), r[1]))
+            # Order by name as the database does, so the list keeps the collation ORDER BY b.name used. Only the
+            # names already read are sorted; no table is read here.
+            order = connection.execute(
+                "SELECT i FROM unnest(%s::text[]) WITH ORDINALITY AS t(n, i) ORDER BY n, i",
+                ([r[1] for r in rows],),
+            ).fetchall()
+        rows = [rows[i - 1] for (i,) in order]
         now = datetime.now(UTC)
         return [
             Membership(

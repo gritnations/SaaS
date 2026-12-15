@@ -6,9 +6,9 @@ Skipped unless ``BOOKING_TEST_DATABASE_URL`` is set. The database must have ever
 What these tests establish: each place that resolves a business from a signed-in account sets
 ``app.business_id`` to that business and no other; an account that is not on the team gets "not found" and no
 setting; the setting does not outlive its transaction, so a pooled connection never carries it to another request;
-and sign-up creates a business under its own identifier. The membership and sign-up tests also record the setting at
-the moment the business query and each insert are sent, so they show the business is named before the statement
-runs, not only that the result is right.
+and sign-up creates a business under its own identifier. The membership, sign-up and invitation tests also record the
+setting at the moment the business query, the business lock and each insert are sent, so they show the business is
+named before the statement runs, not only that the result is right.
 
 What they do not establish: that the setting is enforced. No row policy reads it yet and ``app_api`` still skips row
 security, so a statement that ignored the setting would still succeed. They do not establish that every statement of
@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 from test_manage_postgres import URL_ENV, World, world  # noqa: F401
 from test_signup_postgres import new
+from test_team_postgres import Shop, link_secret, shop  # noqa: F401
 
 from booking.billing import BillingService
 from booking.owner import ConflictError, OwnerService
@@ -83,6 +84,10 @@ class Tap:
                 self._seen.append(("insert " + text.split()[2], current(self._connection)))
             elif "FROM business_members m JOIN businesses b" in text:
                 self._seen.append(("memberships select", current(self._connection)))
+            elif "FROM team_invitations i JOIN businesses b" in text:
+                self._seen.append(("invitation select", current(self._connection)))
+            elif "FROM businesses WHERE id = %s FOR UPDATE" in text:
+                self._seen.append(("business lock", current(self._connection)))
         return self._connection.execute(query, *arguments, **keywords)
 
     def __getattr__(self, name: str) -> Any:
@@ -160,6 +165,7 @@ def test_an_account_off_the_team_gets_not_found_and_no_setting(world: World) -> 
     for account, slug in ((str(uuid.uuid4()), world.slug), (world.owner, "no-such-business")):
         for resolve in (
             lambda c: OwnerService._access(c, account, slug),
+            lambda c: OwnerService._member_business(c, account, slug),
             lambda c: BillingService._member(c, account, slug),
             lambda c: PaymentService._member_business(c, account, slug),
         ):
@@ -239,3 +245,35 @@ def test_sign_up_creates_the_business_under_its_own_identifier(
         connection.execute("DELETE FROM services WHERE business_id = %s", (row[0],))
         connection.execute("DELETE FROM business_members WHERE business_id = %s", (row[0],))
         connection.execute("DELETE FROM businesses WHERE id = %s", (row[0],))
+
+
+def test_invitation_preview_and_accept_name_the_business_before_reading_it(
+    shop: Shop,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preview and accept name the invitation's business before the invitation query, the lock and each insert.
+
+    An unknown secret is refused before any of those statements is sent.
+    """
+    with shop.database.connection() as connection:
+        row = connection.execute("SELECT id::text FROM businesses WHERE slug = %s", (shop.slug,)).fetchone()
+    assert row is not None
+    wanted = str(row[0])
+    address = f"scope-{uuid.uuid4().hex[:6]}@example.com"
+    shop.team.invite(shop.owner, shop.slug, "Scope Staff", address)
+    secret = link_secret(shop.mailer)
+    with tapped(shop.database, monkeypatch) as seen:
+        shop.team.preview(secret)
+        assert seen == [("invitation select", wanted)]
+        seen.clear()
+        assert shop.team.accept(str(uuid.uuid4()), address, secret) == shop.slug
+        labels = [label for label, _ in seen]
+        assert labels[:2] == ["business lock", "invitation select"], "the business is locked first"
+        assert "insert business_members" in labels
+        assert {setting for _, setting in seen} == {wanted}, "every statement acts for the invitation's business"
+        seen.clear()
+        with pytest.raises(NotFoundError):
+            shop.team.preview("not-a-real-secret")
+        with pytest.raises(NotFoundError):
+            shop.team.accept(str(uuid.uuid4()), address, "not-a-real-secret")
+        assert seen == []
