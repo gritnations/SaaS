@@ -45,6 +45,14 @@ The `businesses` columns it may update are listed in `migrations/0037_app_api_au
 
 The public roles (`PUBLIC`, `anon`, `authenticated`) hold no table or column privilege.
 
+## The private lookups
+
+Migration 0038 adds the schema `app_private` with eleven functions. Each finds a business from something the program
+holds before it knows the business (a web address name, an invitation secret, a checkout) and returns identifiers
+only. They run with the owner's rights and an empty search path. Only `app_api` may use the schema or run them.
+Nothing calls them yet. They exist so that, once row policies apply to `app_api`, it can still start from those
+values without reading another business's rows.
+
 ## Adding a table or a column
 
 A migration that adds a table grants `app_api` only what the code uses, and revokes the public roles. A migration that
