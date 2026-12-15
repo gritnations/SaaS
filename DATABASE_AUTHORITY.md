@@ -59,20 +59,32 @@ is written in the table below in the same pull request. `GRANTED_TO_APP_API` in
 
 ### Who may call each lookup, and why
 
-| Lookup                                                                                     | Caller                                                                   | Why it is needed                                                 | Web login     | Granted in                               |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ | ---------------------------------------------------------------- | ------------- | ---------------------------------------- |
-| `business_id_for_member`                                                                   | owner, billing and payment screens                                       | find the business a signed-in member belongs to                  | yes           | not yet                                  |
-| `business_ids_for_user`                                                                    | the business list; the sign-up check that an account has no business yet | what a signed-in account belongs to                              | yes           | not yet                                  |
-| `business_id_for_invitation`                                                               | invitation preview and accept                                            | route a link to its business                                     | yes           | not yet                                  |
-| `business_id_for_slug`                                                                     | sign-up (is the name free); the public booking page                      | a web address name names one business                            | yes           | not yet                                  |
-| `business_id_for_booking`, `business_id_for_booking_reference`, `business_id_for_checkout` | customer manage page; checkout return                                    | the customer holds only an identifier, a reference or a checkout | yes           | not yet                                  |
-| `business_id_for_payment_account`, `business_id_for_payment`                               | payment notices                                                          | the notice carries a payment account or payment, not a business  | yes           | not yet                                  |
-| `all_business_ids`                                                                         | reminder and trial-email jobs                                            | visit each business, one at a time                               | no: jobs only | not until a login for the jobs exists    |
-| `google_account_in_use`                                                                    | Google disconnect                                                        | do not revoke a Google grant another business still uses         | undecided     | not until a caller and reason are agreed |
+| Lookup                                                                                     | Caller                                                                                               | Why it is needed                                                 | Web login     | Granted in                               |
+| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------- | ---------------------------------------- |
+| `business_id_for_member`                                                                   | owner, billing and payment screens                                                                   | find the business a signed-in member belongs to                  | yes           | not yet                                  |
+| `business_ids_for_user`                                                                    | the business list; the sign-up check that an account has no business yet                             | what a signed-in account belongs to                              | yes           | not yet                                  |
+| `business_id_for_invitation`                                                               | invitation preview and accept                                                                        | route a link to its business                                     | yes           | not yet                                  |
+| `business_id_for_slug`                                                                     | sign-up (is the name free); the public booking page                                                  | a web address name names one business                            | yes           | not yet                                  |
+| `business_id_for_booking`, `business_id_for_booking_reference`, `business_id_for_checkout` | customer manage page; checkout return                                                                | the customer holds only an identifier, a reference or a checkout | yes           | not yet                                  |
+| `business_id_for_payment_account`, `business_id_for_payment`                               | payment notices                                                                                      | the notice carries a payment account or payment, not a business  | yes           | not yet                                  |
+| `all_business_ids`                                                                         | reminder and trial-email jobs                                                                        | visit each business, one at a time                               | no: jobs only | not until a login for the jobs exists    |
+| `google_account_in_use`                                                                    | Google disconnect (the check is not needed if the Google account rule below is enforced by an index) | do not revoke a Google grant another business still uses         | undecided     | not until a caller and reason are agreed |
 
 "Not yet" means proposed: the caller is named from the code, and the grant arrives with the pull request that wires
 the caller in. A check across every business, such as `google_account_in_use`, needs a specific written reason
 before it is granted to the web login.
+
+### The Google account rule
+
+Today each business links at most one Google account (one row per business), and nothing stops the same Google
+account being linked to several businesses. The intended rule is different: **a Google account can be linked to only
+one business**. "Each business links one Google account" already holds and is not the rule being added.
+
+Enforcing the intended rule belongs to the pull request that wires the connection flow. Proposed: a unique index on
+the lower-cased account email. PostgreSQL does not filter a unique index by row security, so it holds across
+businesses without any lookup, and a disconnect then never needs to ask whether another business uses the account.
+Any duplicates already in a database must be checked before the index is added. Until then `google_account_in_use`
+stays ungranted, and if the index makes it unnecessary it is removed rather than granted.
 
 ### The invitation lookup routes; it does not authorise
 
