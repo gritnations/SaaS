@@ -59,7 +59,7 @@ from payments.base import (
     ProviderUnavailableError,
     SubscriptionEvent,
 )
-from postgres import Database, DatabaseUnavailableError
+from postgres import Database, DatabaseUnavailableError, set_business
 
 LOGGER = logging.getLogger(__name__)
 
@@ -316,6 +316,10 @@ class PaymentService:
         Raises:
             NotFoundError: If the business does not exist or the account does not manage it.
         """
+        found: Any = connection.execute("SELECT app_private.business_id_for_member(%s, %s)", (slug, account)).fetchone()
+        if found[0] is None:
+            raise NotFoundError("Business not found.")
+        set_business(connection, str(found[0]))
         row = connection.execute(
             "SELECT b.id::text, b.name, b.currency, b.contact_email, b.payment_account_id, b.payments_enabled, "
             "b.plan, b.trial_ends_at, b.pay_online, b.pay_at_venue "

@@ -41,7 +41,7 @@ from payments.base import (
     SubscriptionOrder,
     SubscriptionState,
 )
-from postgres import Database
+from postgres import Database, set_business
 
 LOGGER = logging.getLogger(__name__)
 
@@ -183,6 +183,10 @@ class BillingService:
         Raises:
             NotFoundError: If the business does not exist or the account does not manage it.
         """
+        found: Any = connection.execute("SELECT app_private.business_id_for_member(%s, %s)", (slug, account)).fetchone()
+        if found[0] is None:
+            raise NotFoundError("Business not found.")
+        set_business(connection, str(found[0]))
         row = connection.execute(
             "SELECT b.id::text, b.slug, b.name, b.currency, b.contact_email, b.plan, b.plan_status, "
             "b.billing_customer_id, b.billing_subscription_id, m.role, m.display_name "

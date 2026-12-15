@@ -50,7 +50,8 @@ The public roles (`PUBLIC`, `anon`, `authenticated`) hold no table or column pri
 Migration 0038 adds the schema `app_private` with eleven functions. Each finds a business from something the program
 holds before it knows the business (a web address name, an invitation secret, a checkout) and returns identifiers
 only. They run with the owner's rights and an empty search path. Only `app_api` may use the schema or run them.
-Nothing calls them yet. They exist so that, once row policies apply to `app_api`, it can still start from those
+The signed-in screens, sign-up and invitation links call them, then name the business for the transaction with
+`postgres.set_business`. The public booking pages, jobs, payment notices and emails do not yet. They exist so that, once row policies apply to `app_api`, it can still start from those
 values without reading another business's rows.
 
 ## Adding a table or a column

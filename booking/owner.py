@@ -91,7 +91,7 @@ from contracts import (
     from_row,
 )
 from payments.base import AccountPayments, BookingRefunds, ProviderUnavailableError
-from postgres import Database
+from postgres import Database, set_business
 
 LOGGER = logging.getLogger(__name__)
 
@@ -1092,6 +1092,10 @@ class OwnerService:
             NotFoundError: If the business does not exist or the account is not on its team.
             PermissionDeniedError: If a staff member may not do this, or the plan no longer includes staff.
         """
+        found: Any = connection.execute("SELECT app_private.business_id_for_member(%s, %s)", (slug, account)).fetchone()
+        if found[0] is None:
+            raise NotFoundError("Business not found.")
+        set_business(connection, str(found[0]))
         row: Any = connection.execute(
             "SELECT b.id::text, b.slug, b.name, b.time_zone, b.currency, b.break_minutes, b.notice_minutes, "
             "b.window_days, m.role, m.display_name, m.can_add_bookings, m.can_cancel_refund, m.can_request_payment, "
@@ -1148,15 +1152,21 @@ class OwnerService:
         Returns:
             The memberships, by business name.
         """
+        rows: list[Any] = []
         with self._database.connection() as connection:
-            rows = connection.execute(
-                "SELECT b.slug, b.name, m.role, m.display_name, b.plan, b.plan_status, b.trial_ends_at, b.plan_ends_at, "
-                "b.time_zone, b.trial_plan, m.can_add_bookings, m.can_cancel_refund, m.can_request_payment, "
-                "m.can_manage_days_off "
-                "FROM business_members m JOIN businesses b ON b.id = m.business_id "
-                "WHERE m.user_id = %s ORDER BY b.name",
-                (account,),
-            ).fetchall()
+            business_ids = connection.execute("SELECT app_private.business_ids_for_user(%s)", (account,)).fetchall()
+            for (business_id,) in business_ids:
+                # One business at a time: the transaction acts for a single business.
+                set_business(connection, str(business_id))
+                rows += connection.execute(
+                    "SELECT b.slug, b.name, m.role, m.display_name, b.plan, b.plan_status, b.trial_ends_at, "
+                    "b.plan_ends_at, b.time_zone, b.trial_plan, m.can_add_bookings, m.can_cancel_refund, "
+                    "m.can_request_payment, m.can_manage_days_off "
+                    "FROM business_members m JOIN businesses b ON b.id = m.business_id "
+                    "WHERE m.user_id = %s AND b.id = %s",
+                    (account, business_id),
+                ).fetchall()
+        rows.sort(key=lambda r: (r[1].casefold(), r[1]))
         now = datetime.now(UTC)
         return [
             Membership(
@@ -1211,27 +1221,25 @@ class OwnerService:
         base = slugify(new.name)
         try:
             with self._database.connection() as connection:
-                if connection.execute("SELECT 1 FROM business_members WHERE user_id = %s", (account,)).fetchone():
+                if connection.execute("SELECT app_private.business_ids_for_user(%s)", (account,)).fetchone():
                     raise ConflictError("This account already has a business.")
-                taken = {
-                    row[0]
-                    for row in connection.execute(
-                        "SELECT slug FROM businesses WHERE slug = %s OR slug LIKE %s", (base, base + "-%")
-                    ).fetchall()
-                }
                 slug = base
                 counter = 2
-                while slug in taken:
+                while connection.execute("SELECT app_private.business_id_for_slug(%s)", (slug,)).fetchone() != (None,):
                     suffix = f"-{counter}"
                     slug = base[: 40 - len(suffix)].rstrip("-") + suffix
                     counter += 1
+                # The identifier is made here, so the transaction can act for the new business before saving it.
+                new_id = str(uuid.uuid4())
+                set_business(connection, new_id)
                 row: Any = connection.execute(
-                    "INSERT INTO businesses (slug, name, business_type, business_type_other, plan, contact_email, "
+                    "INSERT INTO businesses (id, slug, name, business_type, business_type_other, plan, contact_email, "
                     "time_zone, currency, account_email, trial_plan, trial_ends_at) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
                     "CASE WHEN %s::boolean THEN now() + make_interval(days => %s) END) "
                     "RETURNING id::text, trial_ends_at",
                     (
+                        new_id,
                         slug,
                         new.name,
                         new.business_type,
