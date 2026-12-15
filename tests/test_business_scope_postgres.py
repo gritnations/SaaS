@@ -6,12 +6,21 @@ Skipped unless ``BOOKING_TEST_DATABASE_URL`` is set. The database must have ever
 What these tests establish: each place that resolves a business from a signed-in account sets
 ``app.business_id`` to that business and no other; an account that is not on the team gets "not found" and no
 setting; the setting does not outlive its transaction, so a pooled connection never carries it to another request;
-and sign-up creates a business under its own identifier. They do not establish that every statement of the program
-runs under the right setting: that is checked by the lock rules in a later part.
+and sign-up creates a business under its own identifier. The membership and sign-up tests also record the setting at
+the moment the business query and each insert are sent, so they show the business is named before the statement
+runs, not only that the result is right.
+
+What they do not establish: that the setting is enforced. No row policy reads it yet and ``app_api`` still skips row
+security, so a statement that ignored the setting would still succeed. They do not establish that every statement of
+the program runs under the right setting either: the lock rules of a later part, run with a login that does not skip
+row security, check that.
 """
 
 import os
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
 
 import pytest
 from test_manage_postgres import URL_ENV, World, world  # noqa: F401
@@ -38,6 +47,83 @@ def current(connection: PgConnection) -> str | None:
     row = connection.execute("SELECT current_setting(%s, true)", (BUSINESS_SETTING,)).fetchone()
     assert row is not None
     return str(row[0]) if row[0] is not None else None
+
+
+class Tap:
+    """A connection that records the business setting at the moment each watched statement is sent.
+
+    Every other call goes straight to the real connection. The setting is read on the real connection, so reading
+    it is not itself recorded.
+    """
+
+    def __init__(self, connection: PgConnection, seen: list[tuple[str, str | None]]) -> None:
+        """Wrap a connection.
+
+        Args:
+            connection: The real connection, inside its transaction.
+            seen: Where to record ``(statement label, setting)`` for each watched statement.
+        """
+        self._connection = connection
+        self._seen = seen
+
+    def execute(self, query: Any, *arguments: Any, **keywords: Any) -> Any:
+        """Record the setting if the statement is watched, then run it.
+
+        Args:
+            query: The statement.
+            *arguments: Passed on.
+            **keywords: Passed on.
+
+        Returns:
+            What the real connection returns.
+        """
+        if isinstance(query, str):
+            text = " ".join(query.split())
+            if text.startswith("INSERT INTO "):
+                self._seen.append(("insert " + text.split()[2], current(self._connection)))
+            elif "FROM business_members m JOIN businesses b" in text:
+                self._seen.append(("memberships select", current(self._connection)))
+        return self._connection.execute(query, *arguments, **keywords)
+
+    def __getattr__(self, name: str) -> Any:
+        """Pass everything else, such as ``transaction``, to the real connection.
+
+        Args:
+            name: The attribute.
+
+        Returns:
+            The real connection's attribute.
+        """
+        return getattr(self._connection, name)
+
+
+@contextmanager
+def tapped(database: Database, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, str | None]]]:
+    """Make every connection the database hands out record the setting at watched statements.
+
+    Args:
+        database: The database the service under test uses.
+        monkeypatch: The test's patcher, so the change is undone afterwards.
+
+    Yields:
+        The list the records are added to, as ``(statement label, setting)``.
+    """
+    seen: list[tuple[str, str | None]] = []
+    original = database.connection
+
+    @contextmanager
+    def connection() -> Iterator[Any]:
+        """Open a real connection and wrap it.
+
+        Yields:
+            The wrapped connection.
+        """
+        with original() as real:
+            yield Tap(real, seen)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "connection", connection)
+        yield seen
 
 
 def business_id(world: World) -> str:  # noqa: F811
@@ -100,20 +186,37 @@ def test_the_setting_does_not_outlive_its_transaction(world: World) -> None:  # 
         database.close()
 
 
-def test_memberships_list_the_account_s_business_under_its_own_setting(world: World) -> None:  # noqa: F811
-    """The membership list still finds the business, whichever way it is looked up."""
-    memberships = world.owners.memberships(world.owner)
-    assert [m.slug for m in memberships] == [world.slug]
-    assert world.owners.memberships(str(uuid.uuid4())) == []
+def test_memberships_list_the_account_s_business_under_its_own_setting(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The business query is sent while the transaction acts for that business, and not at all for a stranger."""
+    with tapped(world.database, monkeypatch) as seen:
+        memberships = world.owners.memberships(world.owner)
+        assert [m.slug for m in memberships] == [world.slug]
+        assert seen == [("memberships select", business_id(world))]
+        seen.clear()
+        assert world.owners.memberships(str(uuid.uuid4())) == []
+        assert seen == []
 
 
-def test_sign_up_creates_the_business_under_its_own_identifier(world: World) -> None:  # noqa: F811
-    """
-    A new business is saved with its row, owner, service and hours, 
-    and a second sign-up by the account is refused.
+def test_sign_up_creates_the_business_under_its_own_identifier(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sign-up names the new business before each insert, and a second sign-up by the account is refused.
+
+    The business is saved with its row, owner, service and hours. Each insert is sent while the transaction acts
+    for the new business.
     """
     account = str(uuid.uuid4())
-    created = world.owners.create_business(account, new("Scope Probe " + account[:8]))
+    with tapped(world.database, monkeypatch) as seen:
+        created = world.owners.create_business(account, new("Scope Probe " + account[:8]))
+        recorded = list(seen)
+        seen.clear()
+        with pytest.raises(ConflictError):
+            world.owners.create_business(account, new("Scope Probe Again"))
+        assert seen == [], "a refused sign-up inserts nothing"
     with world.database.connection() as connection:
         row = connection.execute(
             "SELECT b.id::text, (SELECT count(*) FROM services s WHERE s.business_id = b.id), "
@@ -123,8 +226,14 @@ def test_sign_up_creates_the_business_under_its_own_identifier(world: World) -> 
         ).fetchone()
     assert row is not None
     assert uuid.UUID(row[0]) and row[1] == 1 and row[2] > 0 and row[3] == account
-    with pytest.raises(ConflictError):
-        world.owners.create_business(account, new("Scope Probe Again"))
+    assert {label for label, _ in recorded} == {
+        "insert businesses",
+        "insert business_members",
+        "insert services",
+        "insert weekly_hours",
+    }
+    assert recorded[0][0] == "insert businesses", "the business is the first thing saved"
+    assert {setting for _, setting in recorded} == {row[0]}, "every insert acts for the new business"
     with world.database.connection() as connection:
         connection.execute("DELETE FROM weekly_hours WHERE business_id = %s", (row[0],))
         connection.execute("DELETE FROM services WHERE business_id = %s", (row[0],))

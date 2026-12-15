@@ -60,6 +60,20 @@ is written in the table below in the same pull request. `GRANTED_TO_APP_API` in
 A caller that has a lookup's answer names the business for the transaction with `postgres.set_business`. The signed-in
 screens, sign-up and invitation links do so. The public booking pages, jobs, payment notices and emails do not yet.
 
+### Naming the business: what it does and what stays
+
+`postgres.set_business` records which business a transaction acts for. It does not enforce access. No row policy
+reads it yet and `app_api` still skips row security, so a statement that ignores it succeeds.
+
+Current intent, until the architecture owner decides otherwise:
+
+- The call sites in the owner, billing, payment and invitation code are meant to **stay**, as explicit calls beside
+  the lookup that finds the business. They are not temporary.
+- Their membership and action checks, and their explicit business filters, stay exactly as they are.
+- Moving the setting behind a shared boundary, or removing a call site, is a separate decision. No follow-up change is
+  planned. Before any such change, a login that does not skip row security must be shown refusing another
+  business's rows on each affected path, and the new route must make the same decisions as the checks it replaces.
+
 ### Who may call each lookup, and why
 
 | Lookup                                                                                     | Caller                                                                                               | Why it is needed                                                 | Web login     | Granted in                               |

@@ -56,10 +56,15 @@ BUSINESS_SETTING = "app.business_id"
 
 
 def set_business(connection: PgConnection, business_id: str) -> None:
-    """Name the business the open transaction acts for.
+    """Record, for the open transaction, the business it acts for.
+
+    This sets context only. It does not enforce access: no row policy reads the setting yet, and ``app_api`` still
+    skips row security, so a statement that ignores it succeeds. Callers keep their explicit business filters and
+    their membership and action checks. Row policies (a later step) will read this setting once they exist.
 
     The setting lasts until the transaction ends, so a pooled connection never carries it to the next request.
-    It is a guard against the program forgetting a business filter, not a credential.
+    It guards against the program forgetting a business filter, not against a taken-over program, and it is not a
+    credential.
 
     Args:
         connection: A connection inside its transaction.
