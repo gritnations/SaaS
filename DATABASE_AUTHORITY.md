@@ -5,28 +5,29 @@ recorded here and nowhere else, and other sections and documents point here.
 
 Three kinds of fact are kept apart:
 
-- **Built by the migrations.** What `migrations/` grants. CI and local test databases hold only this.
-  `tests/test_app_api_role_postgres.py` checks `app_api` against it on a real PostgreSQL database.
-- **Measured on the hosted databases.** Read-only queries on the main and staging databases, 15 December 2026. The
-  hosting provider also creates and manages roles of its own there.
-- **Proposed.** Not in any database yet. Listed under "Proposed changes".
+- **The repository contract.** What `migrations/` builds. CI and local test databases hold exactly this, and
+  `tests/test_app_api_role_postgres.py` checks `app_api` against it on a real PostgreSQL database. Everything in "The
+  register" below is the repository contract.
+- **The deployed state.** What a hosted database actually holds. It is not recorded here: see "Deployed state".
+- **Proposed.** In no database and in no merged migration. Listed under "Proposed changes".
 
 ## The register
 
-### Every role today
+### Every role, as the migrations build it
 
-| Role                                                                                 | Who uses it                                                                                   | Read                             | Write                                                        | Execute                                       | Inherited access and switching                                                                                                                                                        | Row security                            |
-| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- | -------------------------------- | ------------------------------------------------------------ | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| The database owner (`postgres` on the hosted databases)                              | `scripts/migrate.py`, and people administering the database                                   | every table                      | every table; changes the schema                              | every function it owns                        | On the hosted databases it inherits `anon`, `authenticated`, `service_role`, `authenticator` and the built-in read-all-data role. It may switch to `app_api` but does not inherit it. | bypasses                                |
-| `app_api`                                                                            | the API, through `DATABASE_URL`                                                               | the tables below                 | the tables below                                             | no function; may use the schema `app_private` | member of no role; does not inherit (0037)                                                                                                                                            | bypasses, until the last part of step 2 |
-| `PUBLIC`                                                                             | every role                                                                                    | no table                         | no table                                                     | no function in `app_private`                  | none                                                                                                                                                                                  | not applicable                          |
-| `anon`, `authenticated`                                                              | the hosting provider's data interface, for browser requests; this platform does not call it   | no table                         | no table                                                     | no function in `app_private`                  | none                                                                                                                                                                                  | applies; no policies, so no rows        |
-| `service_role`                                                                       | the hosting provider's data interface with its secret key; this platform does not use the key | main: every table. Staging: none | main: every table. Staging: may empty every table (truncate) | not recorded                                  | none                                                                                                                                                                                  | bypasses                                |
-| `authenticator`                                                                      | the hosting provider's data interface login                                                   | no table                         | no table                                                     | not recorded                                  | may switch to `anon`, `authenticated` and `service_role`                                                                                                                              | not applicable                          |
-| `supabase_admin`, `supabase_auth_admin`, `supabase_read_only_user`, `dashboard_user` | the hosting provider: administration, the sign-in service, read-only access, its dashboard    | not recorded table by table      | not recorded table by table                                  | not recorded                                  | `supabase_admin` is a superuser; `supabase_read_only_user` reads every table and bypasses row security                                                                                | as noted                                |
+| Role                    | Who uses it                                                     | Read             | Write                           | Execute                                              | Inherited access and switching                                                                  | Row security                            |
+| ----------------------- | --------------------------------------------------------------- | ---------------- | ------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------- |
+| The database owner      | `scripts/migrate.py`, and people administering the database     | every table      | every table; changes the schema | every function it owns                               | owns every object the migrations create; may switch to `app_api` but does not inherit it (0014) | bypasses, as the owner                  |
+| `app_api`               | the API, through `DATABASE_URL`                                 | the tables below | the tables below                | no function; may use the schema `app_private` (0038) | member of no role; does not inherit (0037)                                                      | bypasses, until the last part of step 2 |
+| `PUBLIC`                | every role                                                      | no table         | no table                        | no function in `app_private` (0038)                  | none                                                                                            | not applicable                          |
+| `anon`, `authenticated` | the hosting provider's Data API; this platform does not call it | no table         | no table                        | no function in `app_private`                         | none                                                                                            | applies; no policies, so no rows        |
 
-CI and local test databases have only the database owner, `app_api`, `PUBLIC`, `anon` and `authenticated`. The
-`service_role`, `authenticator` and provider rows are measured on the hosted databases only.
+Every migration that adds a table revokes all rights on it from `anon` and `authenticated`. Every table has row
+security turned on and no policies yet.
+
+The hosting provider creates further roles of its own, including `service_role` and `authenticator`. The migrations
+neither grant nor revoke them anything, so the repository contract says nothing about them. What they hold on a
+hosted database is part of the deployed state.
 
 Ownership and migration are not yet separate roles.
 
@@ -38,7 +39,7 @@ there are no row policies yet, so which business a request may reach is decided 
 
 | Table                | Privileges                                           | Why                                                   |
 | -------------------- | ---------------------------------------------------- | ----------------------------------------------------- |
-| `businesses`         | select, insert; update on listed columns             | Sign-up creates one; settings, plans and payments     |
+| `businesses`         | select, insert; update on listed columns (0037)      | Sign-up creates one; settings, plans and payments     |
 | `business_members`   | select, insert, delete; update on the staff switches | Sign-up, joining and removing staff                   |
 | `team_invitations`   | select, insert, update                               | Inviting staff                                        |
 | `services`           | select, insert, update                               | The owner's services                                  |
@@ -58,50 +59,49 @@ there are no row policies yet, so which business a request may reach is decided 
 | `schema_migrations`  | none                                                 | The migration record                                  |
 
 The `businesses` columns it may update are listed in `migrations/0037_app_api_authority.sql`. The identifier, `slug`,
-`time_zone` and `currency` are not among them. Measured on both hosted databases, `app_api` can read 15 of the 18
-tables and write to 17, which matches this table.
+`time_zone` and `currency` are not among them. Before 0037 is applied, `app_api` may update every column of
+`businesses` and still inherits roles it is granted.
 
-### Where the hosted databases differ from the migrations
+### Standing limits
 
-Measured 15 December 2026, read-only.
+These hold for every future grant. The tests in `tests/test_business_lookups_postgres.py` fail if either lookup is
+granted to `app_api`.
 
-| Fact                                                              | Main database                                                                                 | Staging database                                              |
-| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Migrations applied                                                | 36, up to 0036                                                                                | 37, up to 0037                                                |
-| `app_api` inherits the roles it is granted                        | yes, because 0037 is not applied                                                              | no                                                            |
-| The schema `app_private` (0038)                                   | absent                                                                                        | absent                                                        |
-| `service_role` on the 18 tables                                   | read, write and empty                                                                         | empty only                                                    |
-| Defaults for new objects the owner creates in `public`            | `anon`, `authenticated` and `service_role` get every right on tables, sequences and functions | on tables only: truncate, references, trigger and maintenance |
-| Defaults for new objects the provider's admin creates in `public` | `anon`, `authenticated` and `service_role` get every right                                    | the same                                                      |
-| Row security                                                      | on for all 18 tables, no policies                                                             | the same                                                      |
-
-Each migration revokes `anon` and `authenticated` from the tables it adds, which undoes those defaults for them. It
-does not revoke `service_role`, so that role keeps what the defaults gave it.
+- `app_api`, the web login, may **never** run `all_business_ids`. Only a separate login for the scheduled jobs may.
+- Whether `app_api` may run `google_account_in_use` is **undecided**. It is not granted until a caller and a written
+  reason are agreed; see "The Google account rule".
 
 ### Proposed changes
 
-None of these is in any database. The last two rows limit future grants to the web login; the tests fail if either
-lookup is granted to `app_api`.
+None of these is in a merged migration.
 
-| Change                                                                                                             | Role      | Status                                                                                     |
-| ------------------------------------------------------------------------------------------------------------------ | --------- | ------------------------------------------------------------------------------------------ |
-| May run `business_id_for_member`, `business_ids_for_user`, `business_id_for_invitation` and `business_id_for_slug` | `app_api` | migration 0039, in an open pull request                                                    |
-| May run `business_id_for_booking`, `business_id_for_booking_reference` and `business_id_for_checkout`              | `app_api` | with the public pages change; not written                                                  |
-| May run `business_id_for_payment_account` and `business_id_for_payment`                                            | `app_api` | with the payment notices change; not written                                               |
-| A separate login for the scheduled jobs, the only role that may run `all_business_ids`                             | new       | not decided                                                                                |
-| Row policies on each business table, reading the setting `app.business_id`                                         | `app_api` | a later part of step 2                                                                     |
-| Stop bypassing row security                                                                                        | `app_api` | the last part of step 2, after the policies                                                |
-| Separate roles for ownership and migration                                                                         | new       | not decided                                                                                |
-| Never may run `all_business_ids`: the web login does not visit every business                                      | `app_api` | a limit on every future grant                                                              |
-| Whether it may run `google_account_in_use`                                                                         | `app_api` | undecided; not granted until a caller and reason are agreed; see "The Google account rule" |
+| Change                                                                                                             | Role      | Status                                       |
+| ------------------------------------------------------------------------------------------------------------------ | --------- | -------------------------------------------- |
+| May run `business_id_for_member`, `business_ids_for_user`, `business_id_for_invitation` and `business_id_for_slug` | `app_api` | migration 0039, in an open pull request      |
+| May run `business_id_for_booking`, `business_id_for_booking_reference` and `business_id_for_checkout`              | `app_api` | with the public pages change; not written    |
+| May run `business_id_for_payment_account` and `business_id_for_payment`                                            | `app_api` | with the payment notices change; not written |
+| A separate login for the scheduled jobs, the only role that may run `all_business_ids`                             | new       | not decided                                  |
+| Row policies on each business table, reading the setting `app.business_id`                                         | `app_api` | a later part of step 2                       |
+| Stop bypassing row security                                                                                        | `app_api` | the last part of step 2, after the policies  |
+| Separate roles for ownership and migration                                                                         | new       | not decided                                  |
 
-### Found and not yet decided
+## Deployed state
 
-- `service_role` can read, write and empty every table on the main database, and empty every table on staging. This
-  platform does not use it, but anyone holding the provider's secret key could.
-- New objects the owner creates in `public` on the main database are open to `anon`, `authenticated` and
-  `service_role` by default. Migrations undo this for `anon` and `authenticated`, table by table.
-- On the main database `app_api` still inherits roles it is granted, until 0037 is applied there.
+A hosted database holds the repository contract only for the migrations it has applied. A grant counts as deployed
+only once it has been checked on that database. Matching counts of readable or writable tables do not verify column
+grants.
+
+The deployed state of each hosted database is recorded in the private project tracker, with the date and the query
+used: applied migrations, the rights of the provider's own roles, default privileges and any open exposure. This
+public repository does not record them.
+
+### Database roles and API keys
+
+A role's rights in SQL are not the same as what one of the hosting provider's API keys can do. A key reaches the
+database only through the provider's Data API, which signs in as `authenticator` and switches to `anon`,
+`authenticated` or `service_role`. It reaches only the schemas the Data API exposes. Whether the Data API is on,
+which schemas it exposes and who holds the keys are project settings, not migrations, so they belong to the deployed
+state.
 
 ## The private lookups
 
@@ -110,8 +110,8 @@ holds before it knows the business (a web address name, an invitation secret, a 
 only. They run with the owner's rights and an empty search path. They exist so that, once row policies apply to
 `app_api`, it can still start from those values without reading another business's rows.
 
-Which role may run each lookup is in the register above. A migration grants a lookup only when it adds the lookup's
-first caller, and the register and the table below change in the same pull request. `GRANTED_TO_APP_API` in
+Which role may run each lookup is in the register above, including the standing limits. A migration grants a lookup
+only when it adds the lookup's first caller, and the register and the table below change in the same pull request. `GRANTED_TO_APP_API` in
 `tests/test_business_lookups_postgres.py` names exactly the granted lookups and the test fails on any other.
 
 ### Who calls each lookup, and why
@@ -127,8 +127,8 @@ first caller, and the register and the table below change in the same pull reque
 | `all_business_ids`                                                                         | reminder and trial-email jobs                                                                        | visit each business, one at a time                               |
 | `google_account_in_use`                                                                    | Google disconnect (the check is not needed if the Google account rule below is enforced by an index) | do not revoke a Google grant another business still uses         |
 
-A check across every business, such as `all_business_ids` or `google_account_in_use`, needs a specific written
-reason before it is granted to the web login.
+`all_business_ids` is never granted to the web login; see "Standing limits". `google_account_in_use` checks across
+every business, so it needs a specific written reason before it is granted to the web login.
 
 ### The Google account rule
 
