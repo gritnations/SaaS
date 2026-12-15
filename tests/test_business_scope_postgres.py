@@ -108,7 +108,10 @@ def test_memberships_list_the_account_s_business_under_its_own_setting(world: Wo
 
 
 def test_sign_up_creates_the_business_under_its_own_identifier(world: World) -> None:  # noqa: F811
-    """A new business is saved with its row, owner, service and hours, and a second sign-up by the account is refused."""
+    """
+    A new business is saved with its row, owner, service and hours, 
+    and a second sign-up by the account is refused.
+    """
     account = str(uuid.uuid4())
     created = world.owners.create_business(account, new("Scope Probe " + account[:8]))
     with world.database.connection() as connection:
