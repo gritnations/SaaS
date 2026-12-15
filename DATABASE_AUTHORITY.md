@@ -80,18 +80,20 @@ does not revoke `service_role`, so that role keeps what the defaults gave it.
 
 ### Proposed changes
 
-None of these is in any database.
+None of these is in any database. The last two rows limit future grants to the web login; the tests fail if either
+lookup is granted to `app_api`.
 
-| Change                                                                                                             | Role      | Status                                       |
-| ------------------------------------------------------------------------------------------------------------------ | --------- | -------------------------------------------- |
-| May run `business_id_for_member`, `business_ids_for_user`, `business_id_for_invitation` and `business_id_for_slug` | `app_api` | migration 0039, in an open pull request      |
-| May run `business_id_for_booking`, `business_id_for_booking_reference` and `business_id_for_checkout`              | `app_api` | with the public pages change; not written    |
-| May run `business_id_for_payment_account` and `business_id_for_payment`                                            | `app_api` | with the payment notices change; not written |
-| A separate login for the scheduled jobs, the only role that may run `all_business_ids`                             | new       | not decided                                  |
-| Row policies on each business table, reading the setting `app.business_id`                                         | `app_api` | a later part of step 2                       |
-| Stop bypassing row security                                                                                        | `app_api` | the last part of step 2, after the policies  |
-| Separate roles for ownership and migration                                                                         | new       | not decided                                  |
-| `google_account_in_use`                                                                                            | none      | not granted; see "The Google account rule"   |
+| Change                                                                                                             | Role      | Status                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------ | --------- | ------------------------------------------------------------------------------------------ |
+| May run `business_id_for_member`, `business_ids_for_user`, `business_id_for_invitation` and `business_id_for_slug` | `app_api` | migration 0039, in an open pull request                                                    |
+| May run `business_id_for_booking`, `business_id_for_booking_reference` and `business_id_for_checkout`              | `app_api` | with the public pages change; not written                                                  |
+| May run `business_id_for_payment_account` and `business_id_for_payment`                                            | `app_api` | with the payment notices change; not written                                               |
+| A separate login for the scheduled jobs, the only role that may run `all_business_ids`                             | new       | not decided                                                                                |
+| Row policies on each business table, reading the setting `app.business_id`                                         | `app_api` | a later part of step 2                                                                     |
+| Stop bypassing row security                                                                                        | `app_api` | the last part of step 2, after the policies                                                |
+| Separate roles for ownership and migration                                                                         | new       | not decided                                                                                |
+| Never may run `all_business_ids`: the web login does not visit every business                                      | `app_api` | a limit on every future grant                                                              |
+| Whether it may run `google_account_in_use`                                                                         | `app_api` | undecided; not granted until a caller and reason are agreed; see "The Google account rule" |
 
 ### Found and not yet decided
 
