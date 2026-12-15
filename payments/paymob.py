@@ -6,8 +6,8 @@ which interface it implements. It makes no network call and reads no credential.
 It must stay non-live until all of the following are implemented and verified against Paymob's current
 published documentation and a real test account: webhook signature verification, replay protection,
 idempotency, server-side amount verification, explicit payment-state transitions and secret isolation.
-The existing Node adapter under ``schedule-booking/`` is a reference only. Its calls were written from
-documentation and never verified against a real account.
+An earlier Node adapter remains in Git history, under ``schedule-booking/``. It is a reference only: its
+calls were written from documentation and never verified against a real account.
 """
 
 from collections.abc import Mapping
