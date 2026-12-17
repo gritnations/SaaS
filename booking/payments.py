@@ -352,12 +352,12 @@ class PaymentService:
         ready = business.payments_enabled
         if business.payment_account_id is not None:
             try:
-                ready = self._refresh(business.payment_account_id).ready
+                ready = self._refresh(business.payment_account_id, business.id).ready
             except ProviderUnavailableError:
                 ready = business.payments_enabled
         return self._settings_of(business, ready)
 
-    def _refresh(self, account_id: str) -> _Refreshed:
+    def _refresh(self, account_id: str, business_id: str | None = None) -> _Refreshed:
         """Ask the provider whether the account can take payments, save the answer and email the owner on a change.
 
         The business row is locked while the provider is asked, so concurrent refreshes are applied one after the
@@ -366,6 +366,8 @@ class PaymentService:
 
         Args:
             account_id: The business's payment account.
+            business_id: The business the caller has already resolved, named for the transaction before its row is
+                read. ``None`` when only the account is known, as for a provider's account notice.
 
         Returns:
             Whether the account can take payments now, whether that changed the stored value, and whether it belongs
@@ -379,6 +381,8 @@ class PaymentService:
         changed: str | None = None
         with self._database.connection() as connection:
             with connection.transaction():
+                if business_id is not None:
+                    set_business(connection, business_id)
                 row = connection.execute(
                     "SELECT id::text, payments_enabled FROM businesses WHERE payment_account_id = %s FOR UPDATE",
                     (account_id,),

@@ -342,6 +342,8 @@ class BillingService:
         business_id, subscription = self._paid(account, slug)
         refunded = self._provider.cancel_with_refund(subscription, datetime.now(UTC))
         with self._database.connection() as connection:
+            # A new connection: name the business again before changing its row.
+            set_business(connection, business_id)
             connection.execute(
                 "UPDATE businesses SET plan = 'free', plan_status = 'active', billing_subscription_id = NULL, "
                 "plan_ends_at = NULL WHERE id = %s AND billing_subscription_id = %s",

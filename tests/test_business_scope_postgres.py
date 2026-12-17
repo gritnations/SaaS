@@ -88,6 +88,10 @@ class Tap:
                 self._seen.append(("invitation select", current(self._connection)))
             elif "FROM businesses WHERE id = %s FOR UPDATE" in text:
                 self._seen.append(("business lock", current(self._connection)))
+            elif text.startswith("UPDATE businesses SET plan = 'free'"):
+                self._seen.append(("plan update", current(self._connection)))
+            elif "FROM businesses WHERE payment_account_id = %s FOR UPDATE" in text:
+                self._seen.append(("readiness lock", current(self._connection)))
         return self._connection.execute(query, *arguments, **keywords)
 
     def __getattr__(self, name: str) -> Any:
