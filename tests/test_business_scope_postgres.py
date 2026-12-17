@@ -220,35 +220,44 @@ def test_sign_up_creates_the_business_under_its_own_identifier(
     for the new business.
     """
     account = str(uuid.uuid4())
-    with tapped(world.database, monkeypatch) as seen:
-        created = world.owners.create_business(account, new("Scope Probe " + account[:8]))
-        recorded = list(seen)
-        seen.clear()
-        with pytest.raises(ConflictError):
-            world.owners.create_business(account, new("Scope Probe Again"))
-        assert seen == [], "a refused sign-up inserts nothing"
-    with world.database.connection() as connection:
-        row = connection.execute(
-            "SELECT b.id::text, (SELECT count(*) FROM services s WHERE s.business_id = b.id), "
-            "(SELECT count(*) FROM weekly_hours h WHERE h.business_id = b.id), m.user_id::text "
-            "FROM businesses b JOIN business_members m ON m.business_id = b.id WHERE b.slug = %s",
-            (created.slug,),
-        ).fetchone()
-    assert row is not None
-    assert uuid.UUID(row[0]) and row[1] == 1 and row[2] > 0 and row[3] == account
-    assert {label for label, _ in recorded} == {
-        "insert businesses",
-        "insert business_members",
-        "insert services",
-        "insert weekly_hours",
-    }
-    assert recorded[0][0] == "insert businesses", "the business is the first thing saved"
-    assert {setting for _, setting in recorded} == {row[0]}, "every insert acts for the new business"
-    with world.database.connection() as connection:
-        connection.execute("DELETE FROM weekly_hours WHERE business_id = %s", (row[0],))
-        connection.execute("DELETE FROM services WHERE business_id = %s", (row[0],))
-        connection.execute("DELETE FROM business_members WHERE business_id = %s", (row[0],))
-        connection.execute("DELETE FROM businesses WHERE id = %s", (row[0],))
+    try:
+        with tapped(world.database, monkeypatch) as seen:
+            created = world.owners.create_business(account, new("Scope Probe " + account[:8]))
+            recorded = list(seen)
+            seen.clear()
+            with pytest.raises(ConflictError):
+                world.owners.create_business(account, new("Scope Probe Again"))
+            assert seen == [], "a refused sign-up inserts nothing"
+        with world.database.connection() as connection:
+            row = connection.execute(
+                "SELECT b.id::text, (SELECT count(*) FROM services s WHERE s.business_id = b.id), "
+                "(SELECT count(*) FROM weekly_hours h WHERE h.business_id = b.id), m.user_id::text "
+                "FROM businesses b JOIN business_members m ON m.business_id = b.id WHERE b.slug = %s",
+                (created.slug,),
+            ).fetchone()
+        assert row is not None
+        assert uuid.UUID(row[0]) and row[1] == 1 and row[2] > 0 and row[3] == account
+        assert {label for label, _ in recorded} == {
+            "insert businesses",
+            "insert business_members",
+            "insert services",
+            "insert weekly_hours",
+        }
+        assert recorded[0][0] == "insert businesses", "the business is the first thing saved"
+        assert {setting for _, setting in recorded} == {row[0]}, "every insert acts for the new business"
+    finally:
+        # Found by the account, not by the assertions above, so a failed assertion still leaves nothing behind.
+        with world.database.connection() as connection:
+            owned = [
+                str(r[0])
+                for r in connection.execute(
+                    "SELECT business_id FROM business_members WHERE user_id = %s", (account,)
+                ).fetchall()
+            ]
+            connection.execute("DELETE FROM weekly_hours WHERE business_id = ANY(%s::uuid[])", (owned,))
+            connection.execute("DELETE FROM services WHERE business_id = ANY(%s::uuid[])", (owned,))
+            connection.execute("DELETE FROM business_members WHERE business_id = ANY(%s::uuid[])", (owned,))
+            connection.execute("DELETE FROM businesses WHERE id = ANY(%s::uuid[])", (owned,))
 
 
 def test_invitation_preview_and_accept_name_the_business_before_reading_it(
