@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from test_business_scope_postgres import tapped
 
 from booking.owner import OwnerService
 from booking.payments import PaymentService
@@ -825,3 +826,16 @@ def test_an_event_that_says_active_for_an_unknown_account_is_ignored_not_retried
     world.provider.ready = False
     assert world.payments.refresh_account(event) is False
     assert world.provider.asked == [] and enabled(world) is True and changes(world) == []
+
+
+def test_the_payments_page_names_the_business_before_refreshing_its_readiness(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Opening the Payments page reads readiness on a new connection, which names the business first."""
+    world.payments.connect(world.owner, world.slug)
+    with world.database.connection() as connection:
+        found = connection.execute("SELECT id::text FROM businesses WHERE slug = %s", (world.slug,)).fetchone()
+    assert found is not None
+    with tapped(world.database, monkeypatch) as seen:
+        world.payments.settings(world.owner, world.slug)
+    assert [setting for label, setting in seen if label == "readiness lock"] == [str(found[0])]

@@ -15,12 +15,12 @@ Three kinds of fact are kept apart:
 
 ### Every role, as the migrations build it
 
-| Role                    | Who uses it                                                     | Read             | Write                           | Execute                                              | Inherited access and switching                                                                  | Row security                            |
-| ----------------------- | --------------------------------------------------------------- | ---------------- | ------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------- |
-| The database owner      | `scripts/migrate.py`, and people administering the database     | every table      | every table; changes the schema | every function it owns                               | owns every object the migrations create; may switch to `app_api` but does not inherit it (0014) | bypasses, as the owner                  |
-| `app_api`               | the API, through `DATABASE_URL`                                 | the tables below | the tables below                | no function; may use the schema `app_private` (0038) | member of no role; does not inherit (0037)                                                      | bypasses, until the last part of step 2 |
-| `PUBLIC`                | every role                                                      | no table         | no table                        | no function in `app_private` (0038)                  | none                                                                                            | not applicable                          |
-| `anon`, `authenticated` | the hosting provider's Data API; this platform does not call it | no table         | no table                        | no function in `app_private`                         | none                                                                                            | applies; no policies, so no rows        |
+| Role                    | Who uses it                                                     | Read             | Write                           | Execute                                                                    | Inherited access and switching                                                                  | Row security                            |
+| ----------------------- | --------------------------------------------------------------- | ---------------- | ------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------- |
+| The database owner      | `scripts/migrate.py`, and people administering the database     | every table      | every table; changes the schema | every function it owns                                                     | owns every object the migrations create; may switch to `app_api` but does not inherit it (0014) | bypasses, as the owner                  |
+| `app_api`               | the API, through `DATABASE_URL`                                 | the tables below | the tables below                | four lookups (0039), listed below; may use the schema `app_private` (0038) | member of no role; does not inherit (0037)                                                      | bypasses, until the last part of step 2 |
+| `PUBLIC`                | every role                                                      | no table         | no table                        | no function in `app_private` (0038)                                        | none                                                                                            | not applicable                          |
+| `anon`, `authenticated` | the hosting provider's Data API; this platform does not call it | no table         | no table                        | no function in `app_private`                                               | none                                                                                            | applies; no policies, so no rows        |
 
 Every migration that adds a table revokes all rights on it from `anon` and `authenticated`. Every table has row
 security turned on and no policies yet.
@@ -34,6 +34,18 @@ Ownership and migration are not yet separate roles.
 `app_api` can log in. It is not a superuser, cannot create roles or databases, does not replicate, does not inherit,
 is a member of no role, owns nothing and cannot create objects in the public schema. It bypasses row-level security:
 there are no row policies yet, so which business a request may reach is decided in the application code.
+
+### What `app_api` may run
+
+| Lookup                       | Granted in |
+| ---------------------------- | ---------- |
+| `business_id_for_member`     | 0039       |
+| `business_ids_for_user`      | 0039       |
+| `business_id_for_invitation` | 0039       |
+| `business_id_for_slug`       | 0039       |
+
+These grants are in the code. Like every grant here, each counts as deployed only once it has been checked on that
+database; see "Deployed state". No other function in `app_private` is granted to any role.
 
 ### What `app_api` may do on each table
 
@@ -73,17 +85,16 @@ granted to `app_api`.
 
 ### Proposed changes
 
-None of these is in a merged migration.
+None of these is in a migration yet.
 
-| Change                                                                                                             | Role      | Status                                       |
-| ------------------------------------------------------------------------------------------------------------------ | --------- | -------------------------------------------- |
-| May run `business_id_for_member`, `business_ids_for_user`, `business_id_for_invitation` and `business_id_for_slug` | `app_api` | migration 0039, in an open pull request      |
-| May run `business_id_for_booking`, `business_id_for_booking_reference` and `business_id_for_checkout`              | `app_api` | with the public pages change; not written    |
-| May run `business_id_for_payment_account` and `business_id_for_payment`                                            | `app_api` | with the payment notices change; not written |
-| A separate login for the scheduled jobs, the only role that may run `all_business_ids`                             | new       | not decided                                  |
-| Row policies on each business table, reading the setting `app.business_id`                                         | `app_api` | a later part of step 2                       |
-| Stop bypassing row security                                                                                        | `app_api` | the last part of step 2, after the policies  |
-| Separate roles for ownership and migration                                                                         | new       | not decided                                  |
+| Change                                                                                                | Role      | Status                                       |
+| ----------------------------------------------------------------------------------------------------- | --------- | -------------------------------------------- |
+| May run `business_id_for_booking`, `business_id_for_booking_reference` and `business_id_for_checkout` | `app_api` | with the public pages change; not written    |
+| May run `business_id_for_payment_account` and `business_id_for_payment`                               | `app_api` | with the payment notices change; not written |
+| A separate login for the scheduled jobs, the only role that may run `all_business_ids`                | new       | not decided                                  |
+| Row policies on each business table, reading the setting `app.business_id`                            | `app_api` | a later part of step 2                       |
+| Stop bypassing row security                                                                           | `app_api` | the last part of step 2, after the policies  |
+| Separate roles for ownership and migration                                                            | new       | not decided                                  |
 
 ## Deployed state
 
@@ -114,6 +125,23 @@ Which role may run each lookup is in the register above, including the standing 
 only when it adds the lookup's first caller, and the register and the table below change in the same pull request. `GRANTED_TO_APP_API` in
 `tests/test_business_lookups_postgres.py` names exactly the granted lookups and the test fails on any other.
 
+A caller that has a lookup's answer names the business for the transaction with `postgres.set_business`. The signed-in
+screens, sign-up and invitation links do so. The public booking pages, jobs, payment notices and emails do not yet.
+
+### Naming the business: what it does and what stays
+
+`postgres.set_business` records which business a transaction acts for. It does not enforce access. No row policy
+reads it yet and `app_api` still skips row security, so a statement that ignores it succeeds.
+
+Current intent, until the architecture owner decides otherwise:
+
+- The call sites in the owner, billing, payment and invitation code are meant to **stay**, as explicit calls beside
+  the lookup that finds the business. They are not temporary.
+- Their membership and action checks, and their explicit business filters, stay exactly as they are.
+- Moving the setting behind a shared boundary, or removing a call site, is a separate decision. No follow-up change is
+  planned. Before any such change, a login that does not skip row security must be shown refusing another
+  business's rows on each affected path, and the new route must make the same decisions as the checks it replaces.
+
 ### Who calls each lookup, and why
 
 | Lookup                                                                                     | Caller                                                                                               | Why it is needed                                                 |
@@ -129,6 +157,13 @@ only when it adds the lookup's first caller, and the register and the table belo
 
 `all_business_ids` is never granted to the web login; see "Standing limits". `google_account_in_use` checks across
 every business, so it needs a specific written reason before it is granted to the web login.
+
+### Not yet covered: the staff invitation address check
+
+Sending a staff invitation checks that the address is not already linked to any business or invitation
+(`booking/team.py`). That reads across every business and no lookup covers it. While `app_api` skips row security it
+works. Before it stops skipping, the check needs its own lookup or another way to hold across businesses, and a
+specific written reason before it is granted to the web login. It is not granted or built here.
 
 ### The Google account rule
 

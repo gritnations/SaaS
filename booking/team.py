@@ -34,7 +34,7 @@ from booking.owner import (
 )
 from booking.service import NotFoundError, hash_token
 from contracts import STRICT, AwareDatetime, BusinessName, DisplayName, StoredEmail
-from postgres import Database
+from postgres import Database, set_business
 
 LOGGER = logging.getLogger(__name__)
 
@@ -580,11 +580,17 @@ class TeamService:
                 for every reason.
         """
         with self._database.connection() as connection:
-            row: Any = connection.execute(
-                "SELECT b.name, i.name, i.email FROM team_invitations i JOIN businesses b ON b.id = i.business_id "
-                "WHERE i.token_hash = %s AND i.status = 'pending' AND i.expires_at > now()",
-                (hash_token(token),),
+            owner_of: Any = connection.execute(
+                "SELECT app_private.business_id_for_invitation(%s)", (hash_token(token),)
             ).fetchone()
+            row: Any = None
+            if owner_of[0] is not None:
+                set_business(connection, str(owner_of[0]))
+                row = connection.execute(
+                    "SELECT b.name, i.name, i.email FROM team_invitations i JOIN businesses b ON b.id = i.business_id "
+                    "WHERE i.token_hash = %s AND i.status = 'pending' AND i.expires_at > now()",
+                    (hash_token(token),),
+                ).fetchone()
         if row is None:
             raise NotFoundError("This invitation isn't valid, or it has expired.")
         return InvitationPreview(business_name=row[0], name=row[1], email=row[2])
@@ -609,11 +615,12 @@ class TeamService:
         with self._database.connection() as connection:
             # Lock the business first, then the invitation, the order every other operation uses.
             owner_of: Any = connection.execute(
-                "SELECT business_id::text FROM team_invitations WHERE token_hash = %s", (hash_token(token),)
+                "SELECT app_private.business_id_for_invitation(%s)", (hash_token(token),)
             ).fetchone()
-            if owner_of is None:
+            if owner_of[0] is None:
                 raise NotFoundError("This invitation isn't valid, or it has expired.")
-            row = self._lock_business(connection, owner_of[0])
+            set_business(connection, str(owner_of[0]))
+            row = self._lock_business(connection, str(owner_of[0]))
             found: Any = connection.execute(
                 "SELECT i.id::text, i.business_id::text, i.email, i.name, i.status, i.expires_at, i.accepted_by, "
                 "b.slug FROM team_invitations i JOIN businesses b ON b.id = i.business_id "

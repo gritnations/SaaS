@@ -51,6 +51,27 @@ DEFAULT_TIMEOUT_SECONDS = 3.0
 PgConnection: TypeAlias = psycopg.Connection[tuple[Any, ...]]
 """The typed connection handed to callers. Rows are plain tuples."""
 
+BUSINESS_SETTING = "app.business_id"
+"""The setting that names the business a transaction acts for. Row policies (a later step) read it."""
+
+
+def set_business(connection: PgConnection, business_id: str) -> None:
+    """Record, for the open transaction, the business it acts for.
+
+    This sets context only. It does not enforce access: no row policy reads the setting yet, and ``app_api`` still
+    skips row security, so a statement that ignores it succeeds. Callers keep their explicit business filters and
+    their membership and action checks. Row policies (a later step) will read this setting once they exist.
+
+    The setting lasts until the transaction ends, so a pooled connection never carries it to the next request.
+    It guards against the program forgetting a business filter, not against a taken-over program, and it is not a
+    credential.
+
+    Args:
+        connection: A connection inside its transaction.
+        business_id: The business, as text.
+    """
+    connection.execute("SELECT set_config(%s, %s, true)", (BUSINESS_SETTING, business_id))
+
 
 class DatabaseConfigError(RuntimeError):
     """Raised when the database configuration is absent or unsafe.

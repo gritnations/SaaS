@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import pytest
+from test_business_scope_postgres import tapped
 from test_payments_postgres import FakeProvider
 
 from booking.billing import BillingService
@@ -806,3 +807,16 @@ def waiting_for_a_business(world: World) -> bool:
                 return True
             time.sleep(0.05)
     return False
+
+
+def test_cancelling_a_plan_names_the_business_before_moving_it_to_free(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The change to the free plan runs on a new connection, and that connection names the business first."""
+    account, slug, business_id = sign_up(world)
+    world.billing.record(event(world, business_id, "subscription_active", plan="pro"))
+    with tapped(world.database, monkeypatch) as seen:
+        world.billing.cancel_plan(account, slug)
+    assert ("plan update", business_id) in seen
+    assert [setting for label, setting in seen if label == "plan update"] == [business_id]
+    assert plan_of(world, slug)[0] == "free"

@@ -40,7 +40,12 @@ FUNCTIONS = {
     "google_account_in_use",
 }
 
-GRANTED_TO_APP_API: set[str] = set()
+GRANTED_TO_APP_API: set[str] = {
+    "business_id_for_invitation",
+    "business_id_for_member",
+    "business_id_for_slug",
+    "business_ids_for_user",
+}
 """The lookups that ``app_api`` may run. A migration that adds a caller grants its lookup and adds the name here, with
 the reason in DATABASE_AUTHORITY.md. ``all_business_ids`` stays out until a login for the background jobs exists,
 and ``google_account_in_use`` until the cross-business check has an agreed caller and reason."""
