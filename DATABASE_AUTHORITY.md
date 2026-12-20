@@ -15,19 +15,20 @@ Three kinds of fact are kept apart:
 
 ### Every role, as the migrations build it
 
-| Role                    | Who uses it                                                     | Read             | Write                           | Execute                                                                    | Inherited access and switching                                                                  | Row security                            |
-| ----------------------- | --------------------------------------------------------------- | ---------------- | ------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------- |
-| The database owner      | `scripts/migrate.py`, and people administering the database     | every table      | every table; changes the schema | every function it owns                                                     | owns every object the migrations create; may switch to `app_api` but does not inherit it (0014) | bypasses, as the owner                  |
-| `app_api`               | the API, through `DATABASE_URL`                                 | the tables below | the tables below                | four lookups (0039), listed below; may use the schema `app_private` (0038) | member of no role; does not inherit (0037)                                                      | bypasses, until the last part of step 2 |
-| `PUBLIC`                | every role                                                      | no table         | no table                        | no function in `app_private` (0038)                                        | none                                                                                            | not applicable                          |
-| `anon`, `authenticated` | the hosting provider's Data API; this platform does not call it | no table         | no table                        | no function in `app_private`                                               | none                                                                                            | applies; no policies, so no rows        |
+| Role                    | Who uses it                                                     | Read             | Write                           | Execute                                                                          | Inherited access and switching                                                                  | Row security                            |
+| ----------------------- | --------------------------------------------------------------- | ---------------- | ------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------- |
+| The database owner      | `scripts/migrate.py`, and people administering the database     | every table      | every table; changes the schema | every function it owns                                                           | owns every object the migrations create; may switch to `app_api` but does not inherit it (0014) | bypasses, as the owner                  |
+| `app_api`               | the API, through `DATABASE_URL`                                 | the tables below | the tables below                | five lookups (0039, 0040), listed below; may use the schema `app_private` (0038) | member of no role; does not inherit (0037)                                                      | bypasses, until the last part of step 2 |
+| `PUBLIC`                | every role                                                      | no table         | no table                        | no function in `app_private` (0038, 0040)                                        | none                                                                                            | not applicable                          |
+| `anon`, `authenticated` | the hosting provider's Data API; this platform does not call it | no table         | no table                        | no function in `app_private`                                                     | none                                                                                            | applies; no policies, so no rows        |
 
 Every migration that adds a table revokes all rights on it from `anon` and `authenticated`. Every table has row
 security turned on and no policies yet.
 
 The hosting provider creates further roles of its own, including `service_role` and `authenticator`. The migrations
-neither grant nor revoke them anything, so the repository contract says nothing about them. What they hold on a
-hosted database is part of the deployed state.
+grant them nothing. They revoke one thing: where `service_role` exists, 0040 takes away the right to run
+`staff_email_in_use`. Otherwise the repository contract says nothing about these roles. What they hold on a hosted
+database is part of the deployed state.
 
 Ownership and migration are not yet separate roles.
 
@@ -43,6 +44,7 @@ there are no row policies yet, so which business a request may reach is decided 
 | `business_ids_for_user`      | 0039       |
 | `business_id_for_invitation` | 0039       |
 | `business_id_for_slug`       | 0039       |
+| `staff_email_in_use`         | 0040       |
 
 These grants are in the code. Like every grant here, each counts as deployed only once it has been checked on that
 database; see "Deployed state". No other function in `app_private` is granted to any role.
@@ -116,10 +118,11 @@ state.
 
 ## The private lookups
 
-Migration 0038 adds the schema `app_private` with eleven functions. Each finds a business from something the program
-holds before it knows the business (a web address name, an invitation secret, a checkout) and returns identifiers
-only. They run with the owner's rights and an empty search path. They exist so that, once row policies apply to
-`app_api`, it can still start from those values without reading another business's rows.
+Migration 0038 adds the schema `app_private` with eleven functions. Ten find a business from something the program
+holds before it knows the business (a web address name, an invitation secret, a checkout), or list businesses, and
+return identifiers only. The eleventh, and the one 0040 adds, answer yes or no. They run with the owner's rights and
+an empty search path. They exist so that, once row policies apply to `app_api`, it can still start from those values
+without reading another business's rows.
 
 Which role may run each lookup is in the register above, including the standing limits. A migration grants a lookup
 only when it adds the lookup's first caller, and the register and the table below change in the same pull request. `GRANTED_TO_APP_API` in
@@ -153,17 +156,36 @@ Current intent, until the architecture owner decides otherwise:
 | `business_id_for_booking`, `business_id_for_booking_reference`, `business_id_for_checkout` | customer manage page; checkout return                                                                | the customer holds only an identifier, a reference or a checkout |
 | `business_id_for_payment_account`, `business_id_for_payment`                               | payment notices                                                                                      | the notice carries a payment account or payment, not a business  |
 | `all_business_ids`                                                                         | reminder and trial-email jobs                                                                        | visit each business, one at a time                               |
+| `staff_email_in_use`                                                                       | sending a staff invitation, after the owner check                                                    | refuse an address already linked to any business; see below      |
 | `google_account_in_use`                                                                    | Google disconnect (the check is not needed if the Google account rule below is enforced by an index) | do not revoke a Google grant another business still uses         |
 
 `all_business_ids` is never granted to the web login; see "Standing limits". `google_account_in_use` checks across
 every business, so it needs a specific written reason before it is granted to the web login.
 
-### Not yet covered: the staff invitation address check
+### The staff invitation address check
 
-Sending a staff invitation checks that the address is not already linked to any business or invitation
-(`booking/team.py`). That reads across every business and no lookup covers it. While `app_api` skips row security it
-works. Before it stops skipping, the check needs its own lookup or another way to hold across businesses, and a
-specific written reason before it is granted to the web login. It is not granted or built here.
+Sending a staff invitation refuses an address already linked to any business: an owner's sign-in address, an accepted
+invitation, or a pending one that has not run out. That question reads across every business, which `app_api` will not
+be able to do once row security applies to it. `staff_email_in_use` (0040) answers it with true or false and nothing
+else: not which business, nor why. For an address that is not trimmed, lower case and 3 to 254 characters it answers
+null, which is no decision, and `booking/team.py` refuses on null.
+
+Why `app_api` may run it, and what that allows:
+
+- The caller is `TeamService.invite`, which asks only after it has checked that the account owns the business, the
+  plan includes staff and the address is not already invited there. No API route exposes the lookup by itself.
+- It does not authorise anything. The database cannot tell who is asking: `app_api` can put any address to it. That is
+  accepted for this one yes-or-no question, and it gives no protection if the API's own login is taken over.
+- The limits on invitations stay in force. The program does not log the address or the answer.
+
+It is a check, not a uniqueness rule. Two gaps remain, each shown by a test in
+`tests/test_staff_email_lookup_postgres.py`, and both need a decision before launch:
+
+- **Sending an expired invitation again** does not repeat the check, so two businesses can each hold an open
+  invitation for one address.
+- **Two businesses inviting one address at the same moment** can both pass the check before either has saved.
+
+A person can still join only one business: the unique rule on `business_members.user_id` holds at acceptance.
 
 ### The Google account rule
 
