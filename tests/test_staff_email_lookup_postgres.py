@@ -357,13 +357,19 @@ def test_an_address_not_in_the_stored_form_gets_no_decision(
     shop: Shop,  # noqa: F811
     owner_connection: Connection,  # noqa: F811
 ) -> None:
-    """No address, a blank, spaces around it, capitals or a wrong length answer null, even for an address in use."""
+    """No address, a blank, white space, capitals or a wrong length answer null, for an address in use or not."""
     address = address_of("form")
     add_invitation(owner_connection, shop.ids[1], address)
     run(owner_connection, f"SET LOCAL ROLE {ROLE}")
     assert answer(owner_connection, address) is True
     for bad in (None, "", "   ", "a@", f" {address}", f"{address} ", address.upper(), "a" * 243 + "@example.com"):
         assert answer(owner_connection, bad) is None, repr(bad)
+    unused = address_of("form-unused")
+    assert answer(owner_connection, unused) is False
+    for space in " \t\n\r\v\f":
+        for held in (address, unused):
+            for bad in (space + held, held + space, held.replace("@", space + "@")):
+                assert answer(owner_connection, bad) is None, repr(bad)
     assert answer(owner_connection, "a" * 242 + "@example.com") is False, "254 characters is allowed"
 
 

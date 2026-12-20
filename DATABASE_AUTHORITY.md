@@ -167,8 +167,8 @@ every business, so it needs a specific written reason before it is granted to th
 Sending a staff invitation refuses an address already linked to any business: an owner's sign-in address, an accepted
 invitation, or a pending one that has not run out. That question reads across every business, which `app_api` will not
 be able to do once row security applies to it. `staff_email_in_use` (0040) answers it with true or false and nothing
-else: not which business, nor why. For an address that is not trimmed, lower case and 3 to 254 characters it answers
-null, which is no decision, and `booking/team.py` refuses on null.
+else: not which business, nor why. For an address that is not lower case, free of white space and 3 to 254 characters
+it answers null, which is no decision, and `booking/team.py` refuses on null.
 
 Why `app_api` may run it, and what that allows:
 

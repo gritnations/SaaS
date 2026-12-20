@@ -7,8 +7,8 @@
 -- the API's role no longer skips row security it sees only the business it has named, so the question needs a lookup.
 --
 --     * staff_email_in_use: answers true or false and nothing else. It never says which business, or why. The address
---       must already be in the stored form: trimmed, lower case, 3 to 254 characters. For anything else, including no
---       address, the answer is null, which is no decision; the caller must refuse on null.
+--       must already be in the stored form: lower case, no white space, 3 to 254 characters. For anything else,
+--       including no address, the answer is null, which is no decision; the caller must refuse on null.
 --
 -- It does not decide who may ask. The program asks only after it has checked that the account owns the business. It
 -- is a check, not a uniqueness rule: two businesses that invite one address at the same moment can both pass it.
@@ -30,7 +30,8 @@ BEGIN
             SELECT CASE
                 WHEN p_email IS NULL
                     OR length(p_email) NOT BETWEEN 3 AND 254
-                    OR p_email <> lower(btrim(p_email)) THEN NULL
+                    OR p_email <> lower(p_email)
+                    OR p_email ~ '\s' THEN NULL
                 ELSE EXISTS (SELECT 1 FROM public.businesses WHERE lower(account_email) = p_email)
                     OR EXISTS (
                         SELECT 1 FROM public.team_invitations
