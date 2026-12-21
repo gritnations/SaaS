@@ -366,7 +366,8 @@ class TeamService:
         Raises:
             NotFoundError: If the account is not on the business's team.
             PermissionDeniedError: If the account is a staff member.
-            InvalidChangeError: If the plan does not include staff, or invitations are unavailable.
+            InvalidChangeError: If the plan does not include staff, invitations are unavailable, or the address is not
+                valid.
             ConflictError: If the address is already linked to a business or invited, the places are taken, or too
                 many invitations were sent today.
         """
@@ -392,13 +393,11 @@ class TeamService:
             ).fetchone()
             if same is not None:
                 raise ConflictError("That address has already been invited. Send the invitation again instead.")
-            linked: Any = connection.execute(
-                "SELECT 1 FROM businesses WHERE lower(account_email) = %s "
-                "UNION ALL SELECT 1 FROM team_invitations WHERE email = %s AND status IN ('pending', 'accepted') "
-                "AND NOT (status = 'pending' AND expires_at <= now()) LIMIT 1",
-                (address, address),
-            ).fetchone()
-            if linked is not None:
+            # Asks across every business and learns only yes or no. Null means the address is not one it can check.
+            linked: Any = connection.execute("SELECT app_private.staff_email_in_use(%s)", (address,)).fetchone()
+            if linked[0] is None:
+                raise InvalidChangeError("Enter a valid email address.")
+            if linked[0]:
                 raise ConflictError(LINK_TAKEN)
             if self._open_places(connection, business.id) >= MAX_STAFF:
                 raise ConflictError(f"You can have {MAX_STAFF} staff, counting invitations that are still open.")

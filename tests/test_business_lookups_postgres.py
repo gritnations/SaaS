@@ -1,14 +1,14 @@
-"""Tests for the private lookup functions of migration 0038, against a real PostgreSQL database.
+"""Tests for the private lookup functions of migrations 0038 and 0040, against a real PostgreSQL database.
 
 Skipped unless ``BOOKING_TEST_DATABASE_URL`` is set. The database must have every migration applied, including
-0038. The tests connect as the database owner, create two businesses with their rows, and call each lookup as
+0040. The tests connect as the database owner, create two businesses with their rows, and call each lookup as
 ``app_api`` with ``SET ROLE``, after granting it the functions inside the transaction. Everything is rolled back.
 
 What these tests establish: each lookup returns the identifier of the right business and nothing else, an unknown
 value gives nothing, no role may run a lookup until a migration grants it (and ``GRANTED_TO_APP_API`` names exactly
 those grants), each function runs with the owner's rights and a fixed search path, and a role that does not skip row
 security can still use them while it cannot read the tables. They do not establish that the program uses the
-lookups: nothing calls them yet.
+lookups. What ``staff_email_in_use`` answers is tested in ``test_staff_email_lookup_postgres.py``.
 """
 
 import hashlib
@@ -38,6 +38,7 @@ FUNCTIONS = {
     "business_id_for_slug",
     "business_ids_for_user",
     "google_account_in_use",
+    "staff_email_in_use",
 }
 
 GRANTED_TO_APP_API: set[str] = {
@@ -45,6 +46,7 @@ GRANTED_TO_APP_API: set[str] = {
     "business_id_for_member",
     "business_id_for_slug",
     "business_ids_for_user",
+    "staff_email_in_use",
 }
 """The lookups that ``app_api`` may run. A migration that adds a caller grants its lookup and adds the name here, with
 the reason in DATABASE_AUTHORITY.md. ``all_business_ids`` stays out until a login for the background jobs exists,
@@ -214,6 +216,7 @@ def test_an_unknown_value_gives_nothing(owner_connection: Connection) -> None:  
     assert ask(owner_connection, "business_id_for_checkout", "cs_none") == [None]
     assert ask(owner_connection, "business_id_for_payment", "pi_none", "acct_none") == [None]
     assert ask(owner_connection, "google_account_in_use", "nobody@example.com") == [False]
+    assert ask(owner_connection, "staff_email_in_use", "nobody@example.com") == [False]
 
 
 def test_the_schema_holds_exactly_these_functions_and_returns_identifiers_only(
