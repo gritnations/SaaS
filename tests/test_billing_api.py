@@ -29,6 +29,7 @@ ENV = {
     "STRIPE_SECRET_KEY": "sk_test_placeholder",
     "STRIPE_WEBHOOK_SECRET": SECRET,
     "STRIPE_BILLING_WEBHOOK_SECRET": BILLING_SECRET,
+    "PUBLIC_SITE_URL": "https://book.example.com",
 }
 TRIAL_END = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
 INVOICE = BillingInvoice(

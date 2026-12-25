@@ -29,7 +29,8 @@ Environment variables read:
     * ``BOOKING_PAGES_URL``: optional. Where the product pages are served; when set, customer manage links
       and checkout returns point there instead of ``PUBLIC_SITE_URL``. It needs ``PUBLIC_SITE_URL`` as well.
     * ``STRIPE_SECRET_KEY`` and ``STRIPE_WEBHOOK_SECRET``: read by ``payments.stripe``. Secrets. Paid
-      services can be booked only when both and ``PUBLIC_SITE_URL`` are set.
+      services can be booked only when both are set. With them ``PUBLIC_SITE_URL`` is required: without it the API
+      does not start, because it could not process the notifications Stripe sends.
     * ``STRIPE_BILLING_WEBHOOK_SECRET``: read by ``payments.stripe``. A secret. Paid plans can be chosen only
       when it is set as well.
     * ``PLATFORM_ADMIN_TOKEN``: the bearer token for the email cap routes. A secret, at least 32 characters.
@@ -82,6 +83,7 @@ from payments.base import (
     ORDER_REFERENCE_PATTERN,
     AccountEvent,
     BookingPaymentEvent,
+    PaymentEvent,
     PaymentProvider,
     PaymentRegistry,
     ProviderNotLiveError,
@@ -373,6 +375,7 @@ def create_api(
         ApiConfigError: If ``APP_ENV``, ``METRICS_TOKEN`` or ``REMINDERS_TOKEN`` is invalid, or
             ``BOOKING_PAGES_URL`` is set without ``PUBLIC_SITE_URL``: payment notifications are recorded only when
             ``PUBLIC_SITE_URL`` is set, so customers could otherwise pay for bookings that are never confirmed.
+            For the same reason, if the Stripe settings are present without ``PUBLIC_SITE_URL``.
         booking.notify.NotifyConfigError: If ``BOOKING_PAGES_URL`` is set and ``PUBLIC_SITE_URL`` is not an
             ``https://`` URL.
         api.auth.AuthConfigError: If ``SUPABASE_URL`` is set but invalid.
@@ -392,6 +395,8 @@ def create_api(
     if env.get(PAGES_URL_ENV, "").strip() and site_url_from_environment(env) is None:
         raise ApiConfigError(f"{PAGES_URL_ENV} needs {SITE_URL_ENV} to be set as well.")
     stripe_provider = stripe_from_environment(env)
+    if stripe_provider is not None and site_url_from_environment(env) is None:
+        raise ApiConfigError(f"The Stripe settings need {SITE_URL_ENV} to be set as well.")
     google_setup = google_from_environment(env)
     registry = build_registry(environment, [stripe_provider] if stripe_provider is not None else None)
     probe = database if database is not None else database_from_environment(env)
@@ -507,6 +512,25 @@ def create_api(
             return registry.get(name)
         except UnknownProviderError:
             raise HTTPException(status_code=404, detail="Unknown payment provider.") from None
+
+    def no_handler(event: PaymentEvent) -> HTTPException:
+        """Log that a verified notification has nothing to process it, and build the answer that gets it sent again.
+
+        The log line names the provider and the kind of notification, and nothing from its contents.
+
+        Args:
+            event: The verified notification.
+
+        Returns:
+            A 503, so that the provider keeps the notification and retries.
+        """
+        LOGGER.error(
+            "payment notification has no handler provider=%s kind=%s live=%s",
+            event.provider,
+            type(event).__name__,
+            event.live,
+        )
+        return HTTPException(status_code=503, detail="Try again later.")
 
     @api.get("/health", response_model=StatusOut)
     def health() -> StatusOut:
@@ -702,8 +726,9 @@ def create_api(
 
         Raises:
             HTTPException: 404 for an unknown provider. 501 when the provider is not live. 400 when the
-               adapter rejects the notification. 503 when the database is unreachable, or the provider
-               cannot be asked for a subscription's or a payment account's current state, so the provider retries.
+               adapter rejects the notification. 503 when the database is unreachable, the provider cannot be
+               asked for a subscription's or a payment account's current state, or a verified Stripe notification
+               has no service to process it, so the provider retries.
         """
         adapter = provider_for(provider)
         headers = {name.lower(): value for name, value in request.headers.items()}
@@ -716,11 +741,17 @@ def create_api(
         recorded = False
         is_stripe = stripe_provider is not None and event.provider == stripe_provider.name
         try:
-            if is_stripe and isinstance(event, SubscriptionEvent) and billing is not None:
+            if is_stripe and isinstance(event, SubscriptionEvent):
+                if billing is None:
+                    raise no_handler(event)
                 recorded = billing.record(event)
-            elif is_stripe and isinstance(event, BookingPaymentEvent) and payments is not None:
+            elif is_stripe and isinstance(event, BookingPaymentEvent):
+                if payments is None:
+                    raise no_handler(event)
                 recorded = payments.record(event)
-            elif is_stripe and isinstance(event, AccountEvent) and payments is not None:
+            elif is_stripe and isinstance(event, AccountEvent):
+                if payments is None:
+                    raise no_handler(event)
                 recorded = payments.refresh_account(event)
         except (DatabaseUnavailableError, ProviderUnavailableError):
             raise HTTPException(status_code=503, detail="Try again later.") from None
