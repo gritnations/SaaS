@@ -25,7 +25,11 @@ from payments.base import PaymentEvent, ProviderNotSettledError, ProviderUnavail
 from payments.stripe import StripeConfigError
 from postgres import DatabaseUnavailableError
 
-STRIPE_ENV = {"STRIPE_SECRET_KEY": "sk_test_placeholder", "STRIPE_WEBHOOK_SECRET": SECRET}
+STRIPE_ENV = {
+    "STRIPE_SECRET_KEY": "sk_test_placeholder",
+    "STRIPE_WEBHOOK_SECRET": SECRET,
+    "PUBLIC_SITE_URL": "https://book.example.com",
+}
 SERVICE = Service(id="internal", slug="cut", name="Haircut", duration_minutes=30, price_minor=2500)
 SLOT = Slot(
     "10:00",
