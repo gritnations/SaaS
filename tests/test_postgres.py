@@ -6,6 +6,7 @@ establish: a successful connection, a successful query, or certificate verificat
 """
 
 import logging
+from typing import Any
 
 import pytest
 
@@ -119,6 +120,29 @@ def test_an_unreachable_database_fails_safely_and_leaks_nothing(url: str, caplog
     for forbidden in (SECRET, USER, "127.0.0.1", "no-such-host", "appdb"):
         assert forbidden not in logged
         assert forbidden not in str(caught.value)
+
+
+@pytest.mark.parametrize("business", [None, "", " ", "a-salon", "1", 7])
+def test_a_missing_business_is_refused_before_a_connection_is_borrowed(business: Any) -> None:
+    """The error does not repeat the value, and the pool is never opened. It would fail differently if it were."""
+    database = Database(DatabaseSettings.from_env({"DATABASE_URL": UNREACHABLE}))
+    with pytest.raises(ValueError) as caught:
+        with database.business_connection(business):
+            pass
+    assert str(caught.value) == "A business identifier is required."
+    assert database._pool.closed is True
+    database.close()
+
+
+def test_a_named_business_does_not_hide_an_unavailable_database() -> None:
+    """With a valid identifier, an unreachable database gives the same error as :meth:`Database.connection`."""
+    database = Database(DatabaseSettings.from_env({"DATABASE_URL": UNREACHABLE}), timeout_seconds=0.5)
+    try:
+        with pytest.raises(DatabaseUnavailableError):
+            with database.business_connection("7d8f5c5e-53a5-4d0e-9d0f-3f1f5b0a2c11"):
+                pass
+    finally:
+        database.close()
 
 
 def test_a_closed_database_is_unavailable() -> None:

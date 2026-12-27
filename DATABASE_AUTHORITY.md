@@ -141,9 +141,12 @@ Current intent, until the architecture owner decides otherwise:
 - The call sites in the owner, billing, payment and invitation code are meant to **stay**, as explicit calls beside
   the lookup that finds the business. They are not temporary.
 - Their membership and action checks, and their explicit business filters, stay exactly as they are.
-- Moving the setting behind a shared boundary, or removing a call site, is a separate decision. No follow-up change is
-  planned. Before any such change, a login that does not skip row security must be shown refusing another
-  business's rows on each affected path, and the new route must make the same decisions as the checks it replaces.
+- `Database.business_connection` opens a transaction that names its business before the first statement, and refuses a
+  missing or malformed identifier. It uses `set_business`, so there is one setting and one way to write it. It is for
+  code that already holds a business it has checked the right to; it does not check that right. Nothing calls it yet.
+- Moving an existing call site to it, or removing one, is a separate decision. Before any such change, a login that
+  does not skip row security must be shown refusing another business's rows on each affected path, and the new route
+  must make the same decisions as the checks it replaces.
 
 ### Who calls each lookup, and why
 

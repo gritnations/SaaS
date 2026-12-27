@@ -19,6 +19,7 @@ Constraints:
 import logging
 import os
 import threading
+import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -250,6 +251,33 @@ class Database:
             except (psycopg.Error, PoolTimeout, PoolClosed, OSError) as exc:
                 LOGGER.warning("database unavailable (%s)", type(exc).__name__)
                 raise DatabaseUnavailableError("The database is unavailable.") from None
+            yield connection
+
+    @contextmanager
+    def business_connection(self, business_id: str) -> Iterator[PgConnection]:
+        """Borrow a connection whose transaction acts for one business from its first statement.
+
+        For code that already knows the business and has already checked the right to it. This does not check that
+        right, and it enforces nothing by itself: see :func:`set_business`, which it uses. Committing or rolling back
+        inside the block ends the transaction, and the business is then no longer named.
+
+        Args:
+            business_id: The business's identifier.
+
+        Yields:
+            A typed psycopg connection, as :meth:`connection`.
+
+        Raises:
+            ValueError: If the business is missing or is not an identifier. No connection is borrowed.
+            DatabaseUnavailableError: As :meth:`connection`.
+            psycopg.Error: As :meth:`connection`.
+        """
+        try:
+            named = str(uuid.UUID(business_id))
+        except (AttributeError, TypeError, ValueError):
+            raise ValueError("A business identifier is required.") from None
+        with self.connection() as connection:
+            set_business(connection, named)
             yield connection
 
     def is_healthy(self) -> bool:
