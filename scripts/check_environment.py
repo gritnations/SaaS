@@ -77,11 +77,14 @@ def installed_packages() -> dict[str, set[str]]:
     """List what the running Python can import, as its packages describe themselves.
 
     Returns:
-        Each normalised package name with every version found. More than one means a broken installation.
+        Each normalised package name with every version found. More than one means a broken installation, and so does
+        a package that does not state its name or version; it is listed as such, so it shows up as a difference.
     """
     found: dict[str, set[str]] = {}
     for package in metadata.distributions():
-        found.setdefault(normalise(package.name), set()).add(package.version)
+        fields = package.metadata
+        name = normalise(fields["Name"]) if "Name" in fields else "package without a name"
+        found.setdefault(name, set()).add(fields["Version"] if "Version" in fields else "no stated version")
     return found
 
 
@@ -113,7 +116,7 @@ def driver_version() -> str | None:
         import psycopg
 
         return f"psycopg {psycopg.__version__} ({psycopg.pq.__impl__}, libpq {psycopg.pq.version()})"
-    except ImportError:
+    except Exception:  # a damaged installation can fail in any way, and each one means that it cannot be used
         return None
 
 

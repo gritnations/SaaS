@@ -353,7 +353,7 @@ npm ci && npm run lint                                       # ESLint, Prettier 
 Before using local test results as evidence, make a new environment and check it. An existing one keeps its old packages when a pin changes:
 
 ```bash
-python -m venv ../evidence-venv                               # new each time, outside the repository; .venv is for daily work
+python -m venv --clear ../evidence-venv                       # empties the folder first; outside the repository, .venv is for daily work
 source ../evidence-venv/Scripts/activate                      # Windows, Git Bash; on Linux/macOS: ../evidence-venv/bin/activate
 python -m pip install -r requirements-dev.txt
 python -m scripts.check_environment                           # exits with 1 unless the packages are exactly the pinned ones

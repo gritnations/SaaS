@@ -1,8 +1,11 @@
 """Tests for ``scripts/check_environment.py``: what counts as a different environment, and what it answers."""
 
 import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
+import psycopg
 import pytest
 
 from scripts import check_environment
@@ -78,6 +81,37 @@ def test_the_exit_code_follows_the_record(
     monkeypatch.setattr(subprocess, "run", lambda *args, **options: answer)
     assert check_environment.main() == code
     assert expected in capsys.readouterr().out.splitlines()
+
+
+def test_the_installed_packages_are_read_from_what_python_can_import(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Names are normalised and every version is kept. A package without a name or version is listed, not a crash."""
+    packages = {
+        "a-1": "Name: Typing_Extensions\nVersion: 4.16.0\n",
+        "b-1": "Name: black\nVersion: 26.10.1\n",
+        "b-2": "Name: black\nVersion: 26.10.0\n",
+        "c-1": "Version: 1.0\n",
+        "d-1": "Name: unversioned\n",
+    }
+    for folder, fields in packages.items():
+        (tmp_path / f"{folder}.dist-info").mkdir()
+        (tmp_path / f"{folder}.dist-info" / "METADATA").write_text(f"Metadata-Version: 2.1\n{fields}", encoding="utf-8")
+    monkeypatch.setattr(sys, "path", [str(tmp_path)])
+    assert check_environment.installed_packages() == {
+        "typing-extensions": {"4.16.0"},
+        "black": {"26.10.1", "26.10.0"},
+        "package without a name": {"1.0"},
+        "unversioned": {"no stated version"},
+    }
+
+
+def test_a_damaged_driver_counts_as_not_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The driver is described when it works. One that imports but lacks its library is reported, not a crash."""
+    described = check_environment.driver_version()
+    assert described is not None and described.startswith(f"psycopg {psycopg.__version__} (")
+    monkeypatch.setattr(psycopg, "pq", SimpleNamespace())
+    assert check_environment.driver_version() is None
 
 
 def test_a_list_that_cannot_be_read_fails(
