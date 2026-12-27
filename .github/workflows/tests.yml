@@ -5,6 +5,7 @@
 # (tests/*.test.mjs, plain Node), and the lint tooling for new platform surfaces.
 # Each Python job starts its own throwaway PostgreSQL for the database tests;
 # its password is generated inside the job. No repository secret is needed.
+# PostgreSQL 17 is tested on every Python version, and PostgreSQL 16 on one.
 
 name: Tests
 
@@ -38,12 +39,22 @@ jobs:
           node --test tests/*.test.mjs
 
   python:
-    name: Python platform (${{ matrix.python-version }})
+    # The four names without a suffix are required checks on main: do not rename them.
+    name: Python platform (${{ matrix.python-version }}${{ matrix.suffix }})
     runs-on: ubuntu-latest
+    env:
+      POSTGRES_IMAGE: ${{ matrix.postgres }}
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
+        # Pinned, so raise them by hand at each minor release. The default in scripts/upgrade_check.sh is the same 17.
+        postgres:
+          - postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+        include:
+          - python-version: "3.14"
+            postgres: postgres:16.16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+            suffix: ", PostgreSQL 16"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -60,7 +71,7 @@ jobs:
         run: bash scripts/upgrade_check.sh
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      - name: Start a throwaway PostgreSQL 17 with TLS
+      - name: Start a throwaway PostgreSQL with TLS
         run: |
           certs="$RUNNER_TEMP/postgres-certs"
           mkdir "$certs"
@@ -72,7 +83,7 @@ jobs:
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$password"
           docker run --detach --name postgres --publish 127.0.0.1:5432:5432 \
-            --env POSTGRES_PASSWORD="$password" --volume "$certs:/certs:ro" postgres:17 \
+            --env POSTGRES_PASSWORD="$password" --volume "$certs:/certs:ro" "$POSTGRES_IMAGE" \
             -c ssl=on -c ssl_cert_file=/certs/server.crt -c ssl_key_file=/certs/server.key
           # Ask over TCP: the temporary server the image runs while initialising listens on a socket only.
           for _ in $(seq 60); do
