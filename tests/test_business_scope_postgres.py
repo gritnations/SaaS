@@ -196,6 +196,41 @@ def test_the_setting_does_not_outlive_its_transaction(world: World) -> None:  # 
         database.close()
 
 
+def test_a_business_connection_names_its_business_and_leaves_nothing_behind(world: World) -> None:  # noqa: F811
+    """With one pooled connection: named from the start, and not after a commit, an error or another business."""
+    first, second = business_id(world), str(uuid.uuid4())
+    database = Database(
+        DatabaseSettings.from_env({"DATABASE_URL": os.environ[URL_ENV], "DATABASE_POOL_MAX_SIZE": "1"}),
+        timeout_seconds=3.0,
+    )
+    try:
+        with database.business_connection(first.upper()) as connection:
+            assert current(connection) == first
+            process = connection.info.backend_pid
+        with database.connection() as connection:
+            assert connection.info.backend_pid == process, "the same pooled connection"
+            assert current(connection) in (None, "")
+        with pytest.raises(LookupError):
+            with database.business_connection(first) as connection:
+                connection.execute("UPDATE businesses SET name = 'not kept' WHERE id = %s", (first,))
+                raise LookupError
+        with database.business_connection(second) as connection:
+            assert connection.info.backend_pid == process
+            assert current(connection) == second
+            assert connection.execute("SELECT 1 FROM businesses WHERE name = 'not kept'").fetchone() is None
+            connection.rollback()
+            assert current(connection) in (None, ""), "ending the transaction also ends the name"
+    finally:
+        database.close()
+
+
+def test_two_open_business_connections_keep_their_own_business(world: World) -> None:  # noqa: F811
+    """Requests that run at the same time do not see each other's business."""
+    first, second = business_id(world), str(uuid.uuid4())
+    with world.database.business_connection(first) as one, world.database.business_connection(second) as two:
+        assert (current(one), current(two)) == (first, second)
+
+
 def test_memberships_list_the_account_s_business_under_its_own_setting(
     world: World,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
