@@ -3,13 +3,15 @@
 #
 #   bash scripts/upgrade_check.sh      (from the repository root; needs Docker, openssl and the dev requirements)
 #
+# Set POSTGRES_IMAGE to check another version. The default is the hosted databases' major version.
+#
 # Starts a throwaway PostgreSQL with TLS, runs tests/test_upgrade_isolation_postgres.py against it, prints a record
 # (commit, image, version, ledger, logins, counts) and removes the container, whatever the result. The result is a
 # failure if a test fails, if any test is skipped, if none ran, or if part of the record cannot be read. CI runs this
 # same script.
 set -euo pipefail
 
-image="postgres:17" # the hosted databases' major version
+image="${POSTGRES_IMAGE:-postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57}"
 name="upgrade-check-$$-$RANDOM"
 report="$name.xml" # its own name, so that two runs in one folder do not share it
 python="${PYTHON:-python}"

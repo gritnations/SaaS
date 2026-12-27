@@ -29,6 +29,7 @@ The charter, roles and workstreams live in the project tracker and are not dupli
 ## Current state
 
 * **Python platform spine:** `main.py` → `api/main.py` → `postgres.py`, with health, readiness and metrics routes, a database boundary and a provider-neutral payment seam. Tested without a database. It has not been run against a real PostgreSQL server.
+* **PostgreSQL versions:** 17 is the main version and 16 is the oldest supported. CI runs the migrations and database tests on both. The migrations do not run on 15. This is not a way to move a version 17 database down to 16.
 * **SaaS on the platform:** not yet implemented. There is no booking domain on the platform.
 * **Multi-tenancy:** not yet implemented. The tenancy model is not decided.
 * **Architecture decision:** decided by the CTO. The platform is Python, an API and PostgreSQL. Firebase is not used.
