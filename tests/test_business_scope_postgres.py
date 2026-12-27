@@ -214,6 +214,9 @@ def test_a_business_connection_names_its_business_and_leaves_nothing_behind(worl
             with database.business_connection(first) as connection:
                 connection.execute("UPDATE businesses SET name = 'not kept' WHERE id = %s", (first,))
                 raise LookupError
+        with database.connection() as connection:
+            assert connection.info.backend_pid == process
+            assert current(connection) in (None, ""), "the error itself ended the name, not the next business"
         with database.business_connection(second) as connection:
             assert connection.info.backend_pid == process
             assert current(connection) == second
