@@ -39,7 +39,7 @@ jobs:
           node --test tests/*.test.mjs
 
   python:
-    # The four names without a suffix are required checks on main: do not rename them.
+    # All five names are required checks on main (branch-protection.yml): do not rename them.
     name: Python platform (${{ matrix.python-version }}${{ matrix.suffix }})
     runs-on: ubuntu-latest
     env:

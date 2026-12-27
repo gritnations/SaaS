@@ -229,6 +229,8 @@ Read from the repository settings on 2026-12-02:
 
 `.github/workflows/branch-protection.yml` re-applies exactly these settings on every push to `main`. It no longer removes the review rule. Its last run, on `be8ebeb`, succeeded.
 
+Added after that reading: the workflow also requires `Python platform (3.14, PostgreSQL 16)`.
+
 ### Administrator bypass
 
 The bypass is kept for now: the COO decided this on the CEO's behalf, and the CEO has not yet confirmed it. Until then, pull requests may be merged by an administrator without an approving review recorded on GitHub; the COO merges on the CEO's behalf.
