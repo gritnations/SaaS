@@ -1,14 +1,15 @@
 """Tests for the private lookup functions of migrations 0038 and 0040, against a real PostgreSQL database.
 
 Skipped unless ``BOOKING_TEST_DATABASE_URL`` is set. The database must have every migration applied, including
-0040. The tests connect as the database owner, create two businesses with their rows, and call each lookup as
+0041. The tests connect as the database owner, create two businesses with their rows, and call each lookup as
 ``app_api`` with ``SET ROLE``, after granting it the functions inside the transaction. Everything is rolled back.
 
 What these tests establish: each lookup returns the identifier of the right business and nothing else, an unknown
 value gives nothing, no role may run a lookup until a migration grants it (and ``GRANTED_TO_APP_API`` names exactly
 those grants), each function runs with the owner's rights and a fixed search path, and a role that does not skip row
 security can still use them while it cannot read the tables. They do not establish that the program uses the
-lookups. What ``staff_email_in_use`` answers is tested in ``test_staff_email_lookup_postgres.py``.
+lookups. What ``staff_email_in_use`` answers is tested in ``test_staff_email_lookup_postgres.py``. The refund functions
+of 0041 share the schema: this file only names them, and ``test_refund_storage_postgres.py`` tests them.
 """
 
 import hashlib
@@ -51,6 +52,35 @@ GRANTED_TO_APP_API: set[str] = {
 """The lookups that ``app_api`` may run. A migration that adds a caller grants its lookup and adds the name here, with
 the reason in DATABASE_AUTHORITY.md. ``all_business_ids`` stays out until a login for the background jobs exists,
 and ``google_account_in_use`` until the cross-business check has an agreed caller and reason."""
+
+REFUND_FUNCTIONS = {
+    "admit_refund",
+    "apply_refund_notice",
+    "begin_refund_request",
+    "business_id_for_recorded_payment",
+    "businesses_with_due_refunds",
+    "check_paid_booking",
+    "claim_payment_notice",
+    "claim_refund",
+    "guard_booking_payment",
+    "reconcile_refund",
+    "record_booking_payment",
+    "refund_gate_state",
+    "refund_progress",
+    "refund_request_forms",
+    "refund_verdict",
+    "retain_payment_notice",
+}
+"""The refund functions of 0041. They are operations, not lookups, so what they return is not limited here."""
+
+REFUNDS_GRANTED_TO_APP_API = {
+    "admit_refund",
+    "record_booking_payment",
+    "refund_gate_state",
+    "refund_progress",
+    "retain_payment_notice",
+}
+"""The refund functions that ``app_api`` may run. Nothing calls them yet."""
 
 Connection = psycopg.Connection[tuple[object, ...]]
 
@@ -150,7 +180,8 @@ def allow_every_lookup(connection: Connection) -> None:
     Args:
         connection: The owner's connection, in a transaction that is rolled back.
     """
-    connection.execute(f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {SCHEMA} TO {ROLE}")
+    for name in sorted(FUNCTIONS):
+        connection.execute(f"GRANT EXECUTE ON FUNCTION {SCHEMA}.{name} TO {ROLE}".encode())
 
 
 def ask(connection: Connection, call: str, *arguments: object) -> list[object]:
@@ -228,7 +259,8 @@ def test_the_schema_holds_exactly_these_functions_and_returns_identifiers_only(
         "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = %s",
         (SCHEMA,),
     ).fetchall()
-    assert {row[0] for row in rows} == FUNCTIONS
+    assert {row[0] for row in rows} == FUNCTIONS | REFUND_FUNCTIONS
+    rows = [row for row in rows if row[0] in FUNCTIONS]
     assert {row[1] for row in rows} == {"uuid", "boolean"}
     assert all(row[2] for row in rows), "every lookup runs with the owner's rights"
     assert all(row[3] == ['search_path=""'] for row in rows), "every lookup has a fixed, empty search path"
@@ -238,7 +270,7 @@ def test_no_role_may_run_a_lookup_except_the_named_grants(
     owner_connection: Connection,  # noqa: F811
 ) -> None:
     """PUBLIC and the browser-facing roles cannot see the schema or run a lookup; the limited role runs only the
-    lookups named in GRANTED_TO_APP_API, and may use the schema but not create in it."""
+    functions named in the two lists above, and may use the schema but not create in it."""
     for role in ("anon", "authenticated", "public"):
         schema_usage = owner_connection.execute(
             "SELECT has_schema_privilege(%s, %s, 'USAGE')", (role, SCHEMA)
@@ -253,7 +285,7 @@ def test_no_role_may_run_a_lookup_except_the_named_grants(
         for role in ("anon", "authenticated", "public", ROLE)
     }
     assert allowed["anon"] == allowed["authenticated"] == allowed["public"] == []
-    assert {row[0] for row in allowed[ROLE]} == GRANTED_TO_APP_API
+    assert {row[0] for row in allowed[ROLE]} == GRANTED_TO_APP_API | REFUNDS_GRANTED_TO_APP_API
     assert owner_connection.execute("SELECT has_schema_privilege(%s, %s, 'USAGE')", (ROLE, SCHEMA)).fetchone() == (
         True,
     )

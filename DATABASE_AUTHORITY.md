@@ -6,7 +6,8 @@ recorded here and nowhere else, and other sections and documents point here.
 Three kinds of fact are kept apart:
 
 - **The repository contract.** What `migrations/` builds. CI and local test databases hold exactly this, and
-  `tests/test_app_api_role_postgres.py` checks `app_api` against it on a real PostgreSQL database. Everything in "The
+  `tests/test_app_api_role_postgres.py` checks `app_api` against it on a real PostgreSQL database;
+  `tests/test_refund_storage_postgres.py` checks `refund_ops` and `app_refunds`. Everything in "The
   register" below is the repository contract.
 - **The deployed state.** What a hosted database actually holds. It is not recorded here: see "Deployed state".
 - **Proposed.** In no database and in no merged migration. Listed under "Proposed changes".
@@ -15,26 +16,29 @@ Three kinds of fact are kept apart:
 
 ### Every role, as the migrations build it
 
-| Role                    | Who uses it                                                     | Read             | Write                           | Execute                                                                          | Inherited access and switching                                                                  | Row security                            |
-| ----------------------- | --------------------------------------------------------------- | ---------------- | ------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------- |
-| The database owner      | `scripts/migrate.py`, and people administering the database     | every table      | every table; changes the schema | every function it owns                                                           | owns every object the migrations create; may switch to `app_api` but does not inherit it (0014) | bypasses, as the owner                  |
-| `app_api`               | the API, through `DATABASE_URL`                                 | the tables below | the tables below                | five lookups (0039, 0040), listed below; may use the schema `app_private` (0038) | member of no role; does not inherit (0037)                                                      | bypasses, until the last part of step 2 |
-| `PUBLIC`                | every role                                                      | no table         | no table                        | no function in `app_private` (0038, 0040)                                        | none                                                                                            | not applicable                          |
-| `anon`, `authenticated` | the hosting provider's Data API; this platform does not call it | no table         | no table                        | no function in `app_private`                                                     | none                                                                                            | applies; no policies, so no rows        |
+| Role                    | Who uses it                                                                            | Read                                                             | Write                                                              | Execute                                                                                                            | Inherited access and switching                                                                                                                                          | Row security                            |
+| ----------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| The database owner      | `scripts/migrate.py`, and people administering the database                            | every table                                                      | every table; changes the schema                                    | every function it owns                                                                                             | owns every object the migrations create; may switch to `app_api` but does not inherit it (0014); may grant `refund_ops` and `app_refunds` but not switch to them (0041) | bypasses, as the owner                  |
+| `app_api`               | the API, through `DATABASE_URL`                                                        | the tables below                                                 | the tables below                                                   | five lookups (0039, 0040) and five refund operations (0041), listed below; may use the schema `app_private` (0038) | member of no role; does not inherit (0037)                                                                                                                              | bypasses, until the last part of step 2 |
+| `refund_ops`            | nobody signs in as it; it owns the refund operations (0041), which run with its rights | the refund tables; listed columns of `bookings` and `businesses` | the refund tables, except the gate; `payment_status` on `bookings` | what it owns; `business_id_for_recorded_payment`                                                                   | member of no role; does not inherit; nobody can switch to it                                                                                                            | applies; policies below                 |
+| `app_refunds`           | a later refund worker; no password is set and nothing uses it yet (0041)               | no table                                                         | no table                                                           | the seven refund functions listed below; may use the schema `app_private`                                          | member of no role; does not inherit                                                                                                                                     | applies; no policies, so no rows        |
+| `PUBLIC`                | every role                                                                             | no table                                                         | no table                                                           | no function in `app_private` (0038, 0040, 0041)                                                                    | none                                                                                                                                                                    | not applicable                          |
+| `anon`, `authenticated` | the hosting provider's Data API; this platform does not call it                        | no table                                                         | no table                                                           | no function in `app_private`                                                                                       | none                                                                                                                                                                    | applies; no policies, so no rows        |
 
 Every migration that adds a table revokes all rights on it from `anon` and `authenticated`. Every table has row
-security turned on and no policies yet.
+security turned on. The only policies are those for `refund_ops` (0041); `app_api` has none yet.
 
 The hosting provider creates further roles of its own, including `service_role` and `authenticator`. The migrations
-grant them nothing. They revoke one thing: where `service_role` exists, 0040 takes away the right to run
-`staff_email_in_use`. Otherwise the repository contract says nothing about these roles. What they hold on a hosted
-database is part of the deployed state.
+grant them nothing. Where `service_role` exists they revoke two things: the right to run `staff_email_in_use` (0040),
+and every right on the refund tables, their one sequence and the refund functions (0041).
+Otherwise the repository contract says nothing about these roles. What they hold on a hosted database is part of the
+deployed state.
 
 Ownership and migration are not yet separate roles.
 
 `app_api` can log in. It is not a superuser, cannot create roles or databases, does not replicate, does not inherit,
 is a member of no role, owns nothing and cannot create objects in the public schema. It bypasses row-level security:
-there are no row policies yet, so which business a request may reach is decided in the application code.
+there are no row policies for it yet, so which business a request may reach is decided in the application code.
 
 ### What `app_api` may run
 
@@ -46,8 +50,18 @@ there are no row policies yet, so which business a request may reach is decided 
 | `business_id_for_slug`       | 0039       |
 | `staff_email_in_use`         | 0040       |
 
+It may also run five refund operations (0041). Nothing calls them yet; the live refund path does not use them.
+
+| Operation                | What it does                                                                        |
+| ------------------------ | ----------------------------------------------------------------------------------- |
+| `refund_gate_state`      | reads the gate, and holds it until the transaction ends                             |
+| `record_booking_payment` | records a proven payment of a booking, if it matches the booking                    |
+| `admit_refund`           | records that a cancelled or late-paid booking is owed a refund; refused at `legacy` |
+| `refund_progress`        | shows one booking's refund, for the named business only                             |
+| `retain_payment_notice`  | keeps a payment notice that cannot be applied; no business is named                 |
+
 These grants are in the code. Like every grant here, each counts as deployed only once it has been checked on that
-database; see "Deployed state". No other function in `app_private` is granted to any role.
+database; see "Deployed state". No other function in `app_private` is granted to `app_api`.
 
 ### What `app_api` may do on each table
 
@@ -70,11 +84,39 @@ database; see "Deployed state". No other function in `app_private` is granted to
 | `email_usage`        | select, insert, update                               | Emails counted against the limit                      |
 | `google_connections` | select, insert, update, delete                       | A business's Google connection                        |
 | `google_sign_ins`    | select, insert, delete                               | A sign-in under way                                   |
+| the refund tables    | none                                                 | Reached only through the operations above (0041)      |
 | `schema_migrations`  | none                                                 | The migration record                                  |
 
 The `businesses` columns it may update are listed in `migrations/0037_app_api_authority.sql`. The identifier, `slug`,
 `time_zone` and `currency` are not among them. Before 0037 is applied, `app_api` may update every column of
 `businesses` and still inherits roles it is granted.
+
+### The refund roles (0041)
+
+`refund_ops` owns the refund operations. Each runs with its rights whoever calls it, so row security applies to it even
+while `app_api` still skips row security. It reads `app.business_id` and never sets it: the caller names the business,
+after its own check of the right to act for it.
+
+| Table                      | `refund_ops` may                                                                                             | Which rows                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| `booking_payments`         | select, insert                                                                                               | the named business's                               |
+| `refund_obligations`       | select, insert, update                                                                                       | the named business's                               |
+| `refund_history`           | select, insert                                                                                               | the named business's                               |
+| `retained_payment_notices` | select, insert, update                                                                                       | all: a notice may arrive with its business unknown |
+| `refund_gate`              | select; update only so that it can lock the row, and the policy refuses every change                         | its one row                                        |
+| `bookings`                 | select on the identifier, business, reference, status, price and payment columns; update on `payment_status` | the named business's                               |
+| `businesses`               | select on `id`, `currency` and `payment_account_id`                                                          | the named business's                               |
+
+`app_refunds` may run seven functions and nothing else: `claim_refund`, `begin_refund_request`, `reconcile_refund`,
+`claim_payment_notice`, `apply_refund_notice`, `businesses_with_due_refunds` and `business_id_for_recorded_payment`.
+`claim_payment_notice` hands out the next due notice of any business, because whose it is gets looked up afterwards.
+The last two are lookups across businesses that return identifiers only and run with the database owner's rights.
+
+`refund_verdict`, `refund_request_forms`, `check_paid_booking` and `guard_booking_payment` are granted to no login.
+`refund_request_forms` lists the provider requests that are proven safe to send. It is empty, so none can be prepared.
+
+The two triggers on `bookings` are created switched off and the gate says `legacy`. Switching them on, opening the gate
+and giving `app_refunds` a password are separate steps, each needing its own decision.
 
 ### Standing limits
 
@@ -89,14 +131,15 @@ granted to `app_api`.
 
 None of these is in a migration yet.
 
-| Change                                                                                                | Role      | Status                                       |
-| ----------------------------------------------------------------------------------------------------- | --------- | -------------------------------------------- |
-| May run `business_id_for_booking`, `business_id_for_booking_reference` and `business_id_for_checkout` | `app_api` | with the public pages change; not written    |
-| May run `business_id_for_payment_account` and `business_id_for_payment`                               | `app_api` | with the payment notices change; not written |
-| A separate login for the scheduled jobs, the only role that may run `all_business_ids`                | new       | not decided                                  |
-| Row policies on each business table, reading the setting `app.business_id`                            | `app_api` | a later part of step 2                       |
-| Stop bypassing row security                                                                           | `app_api` | the last part of step 2, after the policies  |
-| Separate roles for ownership and migration                                                            | new       | not decided                                  |
+| Change                                                                                                | Role                     | Status                                       |
+| ----------------------------------------------------------------------------------------------------- | ------------------------ | -------------------------------------------- |
+| May run `business_id_for_booking`, `business_id_for_booking_reference` and `business_id_for_checkout` | `app_api`                | with the public pages change; not written    |
+| May run `business_id_for_payment_account` and `business_id_for_payment`                               | `app_api`                | with the payment notices change; not written |
+| A separate login for the scheduled jobs, the only role that may run `all_business_ids`                | new                      | not decided                                  |
+| Move the refund path to the operations of 0041: open the gate, switch the triggers on, add a caller   | `app_api`, `app_refunds` | later changes; not written                   |
+| Row policies on each business table, reading the setting `app.business_id`                            | `app_api`                | a later part of step 2                       |
+| Stop bypassing row security                                                                           | `app_api`                | the last part of step 2, after the policies  |
+| Separate roles for ownership and migration                                                            | new                      | not decided                                  |
 
 ## Deployed state
 
@@ -124,6 +167,8 @@ return identifiers only. The eleventh, and the one 0040 adds, answer yes or no. 
 an empty search path. They exist so that, once row policies apply to `app_api`, it can still start from those values
 without reading another business's rows.
 
+The refund functions of 0041 are in the same schema and are described in "The refund roles".
+
 Which role may run each lookup is in the register above, including the standing limits. A migration grants a lookup
 only when it adds the lookup's first caller, and the register and the table below change in the same pull request. `GRANTED_TO_APP_API` in
 `tests/test_business_lookups_postgres.py` names exactly the granted lookups and the test fails on any other.
@@ -133,8 +178,9 @@ screens, sign-up and invitation links do so. The public booking pages, jobs, pay
 
 ### Naming the business: what it does and what stays
 
-`postgres.set_business` records which business a transaction acts for. It does not enforce access. No row policy
-reads it yet and `app_api` still skips row security, so a statement that ignores it succeeds.
+`postgres.set_business` records which business a transaction acts for. It does not enforce access. The only
+row policies that read it are those for `refund_ops`, and `app_api` still skips row security, so a statement that ignores
+it succeeds.
 
 Current intent, until the architecture owner decides otherwise:
 

@@ -5,10 +5,10 @@
 #
 # Set POSTGRES_IMAGE to check another version. The default is the hosted databases' major version.
 #
-# Starts a throwaway PostgreSQL with TLS, runs tests/test_upgrade_isolation_postgres.py against it, prints a record
-# (commit, image, version, ledger, logins, counts) and removes the container, whatever the result. The result is a
-# failure if a test fails, if any test is skipped, if none ran, or if part of the record cannot be read. CI runs this
-# same script.
+# Starts a throwaway PostgreSQL with TLS, runs tests/test_upgrade_isolation_postgres.py and then
+# tests/test_refund_storage_postgres.py against it (the first needs an unused server), prints a record (commit, image,
+# version, ledger, logins, counts) and removes the container, whatever the result. The result is a failure if a test
+# fails, if any test is skipped, if none ran, or if part of the record cannot be read. CI runs this same script.
 set -euo pipefail
 
 image="${POSTGRES_IMAGE:-postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57}"
@@ -63,7 +63,8 @@ query postgres "SELECT pg_reload_conf()" >/dev/null
 port="$(docker port "$name" 5432/tcp | head -n 1 | sed 's/.*://' | tr -d '\r')"
 result=0
 UPGRADE_TEST_SERVER_URL="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:$port/postgres?sslmode=require" \
-  "$python" -m pytest -q -rs --tb=short --junitxml="$report" tests/test_upgrade_isolation_postgres.py ||
+  "$python" -m pytest -q -rs --tb=short --junitxml="$report" tests/test_upgrade_isolation_postgres.py \
+  tests/test_refund_storage_postgres.py ||
   result=$?
 
 record="$work/record.md"

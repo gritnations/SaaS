@@ -1,6 +1,7 @@
 -- What the database roles may actually do. Reads only; compare the results with DATABASE_AUTHORITY.md.
 -- Read from the system catalogs: the information_schema grant views leave out some grants, depending on who asks.
--- Roles covered: app_api, anon, authenticated and service_role where they exist, and PUBLIC for grants.
+-- Roles covered: app_api, refund_ops, app_refunds, anon, authenticated and service_role where they exist, and PUBLIC
+-- for grants.
 
 BEGIN TRANSACTION READ ONLY;
 
@@ -16,8 +17,8 @@ FROM pg_auth_members m
 JOIN pg_roles g ON g.oid = m.roleid
 JOIN pg_roles u ON u.oid = m.member
 JOIN pg_roles b ON b.oid = m.grantor
-WHERE g.rolname IN ('app_api', 'anon', 'authenticated', 'service_role')
-   OR u.rolname IN ('app_api', 'anon', 'authenticated', 'service_role')
+WHERE g.rolname IN ('app_api', 'refund_ops', 'app_refunds', 'anon', 'authenticated', 'service_role')
+   OR u.rolname IN ('app_api', 'refund_ops', 'app_refunds', 'anon', 'authenticated', 'service_role')
 ORDER BY g.rolname, u.rolname, b.rolname;
 
 -- 3. Roles the API role could switch to, directly or through another role (expected: none).
@@ -52,7 +53,7 @@ SELECT COALESCE(r.rolname, 'PUBLIC') AS grantee, g.table_name, g.column_name,
        ) AS privileges
 FROM grants g
 LEFT JOIN pg_roles r ON r.oid = g.grantee
-WHERE g.grantee = 0 OR r.rolname IN ('app_api', 'anon', 'authenticated', 'service_role')
+WHERE g.grantee = 0 OR r.rolname IN ('app_api', 'refund_ops', 'app_refunds', 'anon', 'authenticated', 'service_role')
 GROUP BY 1, 2, 3
 ORDER BY 1, 2, 3 NULLS FIRST;
 
@@ -83,7 +84,7 @@ SELECT r.rolname AS role, c.relname AS table_name,
 FROM pg_roles r
 CROSS JOIN pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE r.rolname IN ('app_api', 'anon', 'authenticated', 'service_role')
+WHERE r.rolname IN ('app_api', 'refund_ops', 'app_refunds', 'anon', 'authenticated', 'service_role')
   AND n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
   AND (has_any_column_privilege(r.oid, c.oid, 'INSERT, UPDATE') OR has_table_privilege(r.oid, c.oid, 'DELETE, TRUNCATE'))
 ORDER BY r.rolname, c.relname;
