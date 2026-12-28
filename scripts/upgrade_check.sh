@@ -5,10 +5,14 @@
 #
 # Set POSTGRES_IMAGE to check another version. The default is the hosted databases' major version.
 #
-# Starts a throwaway PostgreSQL with TLS, runs tests/test_upgrade_isolation_postgres.py and then
-# tests/test_refund_storage_postgres.py against it (the first needs an unused server), prints a record (commit, image,
-# version, ledger, logins, counts) and removes the container, whatever the result. The result is a failure if a test
-# fails, if any test is skipped, if none ran, or if part of the record cannot be read. CI runs this same script.
+# First checks that the Python packages are exactly the pinned ones, and stops if they are not. Set PYTHON to choose the
+# environment.
+#
+# Then starts a throwaway PostgreSQL with TLS, runs tests/test_upgrade_isolation_postgres.py and then
+# tests/test_refund_storage_postgres.py against it (the first needs an unused server), prints a record (commit, Python,
+# packages, image, version, ledger, logins, counts) and removes the container, whatever the result. The result is a
+# failure if a test fails, if any test is skipped, if none ran, or if part of the record cannot be read. CI runs this
+# same script.
 set -euo pipefail
 
 image="${POSTGRES_IMAGE:-postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57}"
@@ -24,6 +28,13 @@ cleanup() {
   rm -rf "$work" "$report"
 }
 trap cleanup EXIT
+
+# Results from other packages than CI's are not evidence, so stop before starting anything.
+if ! "$python" -m scripts.check_environment >"$work/environment.md"; then
+  cat "$work/environment.md"
+  echo "- Result: FAIL, the tests did not run. Make a new environment from requirements-dev.txt."
+  exit 1
+fi
 
 query() {
   docker exec "$name" psql -U postgres -d "$1" -X -A -t -v ON_ERROR_STOP=1 -c "$2"
@@ -73,6 +84,7 @@ record="$work/record.md"
   echo
   echo "- Commit checked out: $commit"
   test -z "${PR_HEAD_SHA:-}" || echo "- Pull request head: $PR_HEAD_SHA"
+  cat "$work/environment.md"
   fact "Image: $image," docker image inspect --format '{{index .RepoDigests 0}}' "$image" || result=1
   fact "Server:" query postgres "SELECT version()" || result=1
   fact "Ledger:" query upgrade_check \
