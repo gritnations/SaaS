@@ -680,6 +680,17 @@ BEGIN
             IF owed IS NOT NULL THEN
                 result := 'obligation_checked_now';
             ELSE
+                -- Another notice of this payment saved what it saw after this one was claimed (for two minutes, see
+                -- claim_payment_notice). This list may be the older one, so the provider is looked at again.
+                IF EXISTS (
+                    SELECT 1 FROM public.refund_history WHERE payment_row_id = p.id AND kind = 'observed'
+                        AND at >= n.claimed_until - interval '2 minutes'
+                ) THEN
+                    UPDATE public.retained_payment_notices SET state = 'active', business_id = p.business_id,
+                        claim_token = NULL, claimed_until = NULL, next_check_at = clock_timestamp(),
+                        reason = 'refund_seen_since' WHERE id = n.id;
+                    RETURN 'still_open';
+                END IF;
                 SELECT * INTO v
                     FROM app_private.refund_verdict(p.amount_minor, p.currency, p.payment_id, p_complete, p_refunds);
                 IF v.verdict <> 'unknown' THEN

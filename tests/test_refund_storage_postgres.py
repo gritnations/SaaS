@@ -219,7 +219,7 @@ def add_booking(connection: Connection, business: str, status: str, payment: str
         "blocked_until, price_minor, customer_name, customer_email, hold_expires_at, payment_id, payment_provider, "
         "cancelled_at, cancelled_by) "
         "SELECT %(z)s, (SELECT id FROM services WHERE business_id = %(z)s), %(reference)s, %(status)s, %(payment)s, "
-        "t, t + interval '1 hour', t + interval '1 hour', 1500, 'Pat Customer', 'pat@example.com', "
+        "t, t + interval '1 hour', t + interval '1 hour', 1500, 'Sample Customer', 'customer@example.com', "
         "CASE WHEN %(status)s = 'pending_payment' THEN now() + interval '1 hour' END, %(paid)s::text, "
         "CASE WHEN %(paid)s::text IS NOT NULL THEN 'acme' END, CASE WHEN %(status)s = 'cancelled' THEN now() END, "
         "CASE WHEN %(status)s = 'cancelled' THEN 'customer' END FROM (SELECT now() + "
@@ -1570,6 +1570,24 @@ def test_a_notice_during_a_check_is_kept_for_afterwards(shop: Shop) -> None:
     assert claimed[0] == obligation, "the debt is looked at again, although it was closed with no further look"
     assert shop.settle(obligation, claimed[1], failed) == "failed"
     assert shop.shown(booking) == ("cancelled", "paid")
+
+
+def test_an_older_look_never_replaces_a_newer_one(shop: Shop) -> None:
+    """Two notices of one payment, applied in the reverse order of what each saw. The older one looks again."""
+    booking, payment = shop.paid()
+    shop.notice(payment)
+    shop.notice(payment)
+    (older, old_token, _), (newer, new_token, _) = shop.take_notice(), shop.take_notice()
+    assert older != newer
+    part, rest = refund(payment, 200), refund(payment, 1300)
+    step = APPLY, (newer, new_token, Jsonb([part, rest]))
+    assert shop.refunds.ask(WORKER, shop.id, step) == ("evidence_recorded",)
+    assert shop.shown(booking) == ("confirmed", "refunded")
+    assert shop.refunds.ask(WORKER, shop.id, (APPLY, (older, old_token, Jsonb([part])))) == ("still_open",)
+    assert shop.shown(booking) == ("confirmed", "refunded"), "the older list changes nothing"
+    failed = rest | {"status": "failed"}
+    assert shop.work([part, failed]) == ("still_open", ("active", "business_owner"), older), "looked at again now"
+    assert shop.shown(booking) == ("confirmed", "paid"), "control: a later failure still counts"
 
 
 def test_a_notice_changes_nothing_while_the_gate_says_legacy(shop: Shop) -> None:
