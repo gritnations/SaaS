@@ -28,8 +28,10 @@ import os
 import secrets
 import shutil
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
@@ -741,17 +743,15 @@ def other_shop(shop: Shop) -> Shop:
 
 
 def together(count: int, work: Callable[[int], None]) -> None:
-    """Run something several times at once.
+    """Run something several times at once. If any of them fails, so does the test.
 
     Args:
         count: How many times.
         work: What to run, given its number.
     """
-    threads = [threading.Thread(target=work, args=(number,)) for number in range(count)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    with ThreadPoolExecutor(count) as pool:
+        for done in [pool.submit(work, number) for number in range(count)]:
+            done.result()
 
 
 # What the upgrade leaves behind.
@@ -920,6 +920,27 @@ def test_a_role_with_other_rights_is_refused_and_nothing_is_left(
         assert versions(owner)[-1] == "0040_staff_email_lookup"
         assert not set(TABLES) & set(every_row(owner))
     assert server.migrate(name) == 0, "control: it applies once the role is as it should be"
+
+
+@pytest.mark.parametrize(
+    ("role", "member"), [(OPERATIONS, API), (OPERATIONS, WORKER), (WORKER, API), (API, WORKER), (API, OPERATIONS)]
+)
+def test_a_role_with_a_membership_is_refused_and_nothing_is_left(
+    refunds: Refunds, server: Server, tmp_path: Path, role: str, member: str
+) -> None:
+    """A membership given earlier would let one login act as another, so the migration stops and undoes itself."""
+    name = "member_" + secrets.token_hex(4)
+    server.new_database(name)
+    assert server.migrate(name, older_migrations(tmp_path)) == 0
+    run(refunds.superuser, f"GRANT {role} TO {member}")
+    try:
+        assert server.migrate(name) != 0
+    finally:
+        run(refunds.superuser, f"REVOKE {role} FROM {member}")
+    with psycopg.connect(server.url(MIGRATOR, name)) as owner:
+        assert versions(owner)[-1] == "0040_staff_email_lookup"
+        assert not set(TABLES) & set(every_row(owner))
+    assert server.migrate(name) == 0, "control: it applies once the membership is gone"
 
 
 # Direct SQL by each login.
@@ -1218,6 +1239,19 @@ def test_workers_at_the_same_moment_share_no_claim(shop: Shop) -> None:
 # Preparing a request.
 
 
+def test_a_repeat_must_be_sent_before_it_stops_being_safe(shop: Shop) -> None:
+    """The time to send by never passes the end of the repeat window. A first request is not a repeat."""
+    _, _, obligation = shop.owed()
+    token = shop.claim()[1]
+    statement = "SELECT decision, send_by FROM app_private.begin_refund_request(%s, %s, true, '[]', %s)"
+    first = shop.refunds.ask(WORKER, shop.id, (statement, (obligation, token, FORM)))
+    ends = "UPDATE refund_obligations SET resend_until = now() + interval '10 seconds' WHERE id = %s"
+    shop.refunds.write(ends, (obligation,))
+    again = shop.refunds.ask(WORKER, shop.id, (statement, (obligation, token, FORM)))
+    assert (first[0], again[0]) == ("send", "repeat")
+    assert shop.refunds.one("SELECT resend_until FROM refund_obligations WHERE id = %s", (obligation,)) == (again[1],)
+
+
 def test_an_unanswered_request_is_never_replaced_by_a_new_one(shop: Shop) -> None:
     """Once a repeat is no longer safe nothing is sent and a person takes over. Evidence still closes it."""
     booking, payment, obligation = shop.owed()
@@ -1467,6 +1501,60 @@ def test_a_notice_checks_an_existing_debt_and_finds_an_old_one(shop: Shop) -> No
     obligation = shop.obligation(payment)
     assert shop.look(obligation, failed) == "failed"
     assert shop.debt(obligation)[:2] == ("active", "business_owner")
+    assert shop.shown(booking) == ("cancelled", "paid")
+
+
+def test_a_check_and_a_notice_at_the_same_moment_both_finish(shop: Shop) -> None:
+    """Both change the booking and the debt. They take them in the same order, so neither waits for the other forever."""
+    booking, payment, obligation = shop.owed()
+    token = shop.claim(obligation)[1]
+    shop.notice(payment)
+    notice, held, _ = shop.take_notice()
+    full = [refund(payment, 1500)]
+    answers: dict[str, Any] = {}
+    waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+
+    def wait_for(count: int) -> None:
+        """Wait until this many sessions are waiting for a lock."""
+        for _ in range(200):
+            if run(shop.refunds.superuser, waiting).fetchone() == (count,):
+                return
+            time.sleep(0.05)
+        raise AssertionError(f"{count} sessions never waited")
+
+    check = threading.Thread(target=lambda: answers.update(check=shop.settle(obligation, token, full)))
+    apply = threading.Thread(
+        target=lambda: answers.update(notice=shop.refunds.ask(WORKER, shop.id, (APPLY, (notice, held, Jsonb(full)))))
+    )
+    with psycopg.connect(shop.refunds.urls[MIGRATOR]) as blocker:
+        blocker.execute("SELECT FROM refund_obligations WHERE id = %s FOR UPDATE", (obligation,))
+        check.start()
+        wait_for(1)
+        apply.start()
+        wait_for(2)
+    check.join()
+    apply.join()
+    assert answers == {"check": "settled", "notice": ("obligation_checked_now",)}
+    assert shop.shown(booking) == ("cancelled", "refunded")
+
+
+def test_a_notice_during_a_check_is_kept_for_afterwards(shop: Shop) -> None:
+    """The check may be using a list read before the notice, so its answer must not use the notice up."""
+    booking, payment, obligation = shop.owed()
+    token = shop.claim(obligation)[1]
+    shop.notice(payment)
+    failed = [refund(payment, 1500, "failed")]
+    answer, state, notice = shop.work(failed)
+    assert (answer, state) == ("still_open", ("active", "worker"))
+    assert shop.settle(obligation, token, [refund(payment, 1500)], wait=None) == "settled", "the claim still counts"
+    assert shop.shown(booking) == ("cancelled", "refunded")
+    due = "SELECT next_check_at > now() AND next_check_at <= now() + interval '2 minutes' FROM %s WHERE id = %%s"
+    assert shop.refunds.one(due % "retained_payment_notices", (notice,)) == (True,), "tried again when the claim ends"
+    shop.refunds.write("UPDATE retained_payment_notices SET next_check_at = now() WHERE id = %s", (notice,))
+    assert shop.work(failed)[::2] == ("obligation_checked_now", notice)
+    claimed = shop.claim()
+    assert claimed[0] == obligation, "the debt is looked at again, although it was closed with no further look"
+    assert shop.settle(obligation, claimed[1], failed) == "failed"
     assert shop.shown(booking) == ("cancelled", "paid")
 
 

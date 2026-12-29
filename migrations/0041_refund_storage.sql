@@ -50,6 +50,17 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'refund_ops or app_refunds already exists with other attributes';
     END IF;
+    -- PostgreSQL lets the creator of a role grant it, and nothing more. Any other membership would let one login act
+    -- as another.
+    IF EXISTS (
+        SELECT 1 FROM pg_auth_members m
+            JOIN pg_roles granted ON granted.oid = m.roleid JOIN pg_roles member ON member.oid = m.member
+        WHERE member.rolname IN ('refund_ops', 'app_refunds')
+            OR (granted.rolname IN ('refund_ops', 'app_refunds')
+                AND (member.rolname <> current_user OR m.inherit_option OR m.set_option))
+    ) THEN
+        RAISE EXCEPTION 'refund_ops or app_refunds already has a membership';
+    END IF;
     GRANT refund_ops TO CURRENT_USER WITH INHERIT FALSE, SET TRUE;
 
     -- Lets a payment point at its booking and its business together.
@@ -446,7 +457,8 @@ BEGIN
             END IF;
             request := o.request_id;
             amount := o.request_minor;
-            send_by := least(o.claimed_until, clock_timestamp() + interval '30 seconds');
+            send_by := least(o.claimed_until, clock_timestamp() + interval '30 seconds',
+                CASE decision WHEN 'repeat' THEN o.resend_until END);
             INSERT INTO public.refund_history (business_id, payment_row_id, obligation_id, kind, detail)
                 VALUES (o.business_id, p.id, o.id,
                     CASE decision WHEN 'send' THEN 'request_recorded' ELSE 'request_repeated' END,
@@ -476,6 +488,11 @@ BEGIN
             due timestamptz;
             shown integer;
         BEGIN
+            -- Take the booking first, as admission and notices do, so that no two of them wait for each other.
+            PERFORM 1 FROM public.bookings WHERE id = (
+                SELECT k.booking_id FROM public.refund_obligations d
+                    JOIN public.booking_payments k ON k.id = d.payment_row_id WHERE d.id = p_obligation
+            ) FOR UPDATE;
             SELECT * INTO o FROM public.refund_obligations WHERE id = p_obligation FOR UPDATE;
             IF NOT FOUND OR p_token IS NULL OR o.claim_token IS DISTINCT FROM p_token
                 OR o.claimed_until <= clock_timestamp() THEN
@@ -593,7 +610,8 @@ BEGIN
         $body$;
 
     -- Applies a refund notice by what the provider's list shows, never by what the notice says. With an obligation,
-    -- the obligation is checked now. Without one, the refunds are saved as evidence, which creates no debt.
+    -- the obligation is checked now, or once the check in progress has ended. Without one, the refunds are saved as
+    -- evidence, which creates no debt.
     CREATE FUNCTION app_private.apply_refund_notice(p_notice uuid, p_token uuid, p_complete boolean, p_refunds jsonb)
         RETURNS text
         LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
@@ -602,6 +620,7 @@ BEGIN
             n public.retained_payment_notices;
             p public.booking_payments;
             holder uuid;
+            busy_until timestamptz;
             owed uuid;
             v record;
             b record;
@@ -635,6 +654,15 @@ BEGIN
                 WHERE (provider, live, account_id, payment_id) = (n.provider, n.live, n.account_id, n.payment_id);
             -- Take the booking first, as admission does, so the two cannot miss each other.
             SELECT status, payment_status INTO STRICT b FROM public.bookings WHERE id = p.booking_id FOR UPDATE;
+            SELECT claimed_until INTO busy_until FROM public.refund_obligations
+                WHERE payment_row_id = p.id FOR UPDATE;
+            IF busy_until > clock_timestamp() THEN
+                -- The check in progress may hold a list read before this notice. Keep the notice until it has ended.
+                UPDATE public.retained_payment_notices SET state = 'active', business_id = p.business_id,
+                    claim_token = NULL, claimed_until = NULL, next_check_at = busy_until,
+                    reason = 'refund_being_checked' WHERE id = n.id;
+                RETURN 'still_open';
+            END IF;
             UPDATE public.refund_obligations SET next_check_at = clock_timestamp()
                 WHERE payment_row_id = p.id RETURNING id INTO owed;
             IF owed IS NULL AND b.status IN ('cancelled', 'expired') THEN
