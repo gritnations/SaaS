@@ -380,6 +380,8 @@ BEGIN
         $body$;
 
     -- Takes the named business's next due obligation for two minutes. Only the holder of the token may act on it.
+    -- The caller commits the claim before it does anything else. Kept open, the claim would hold the obligation while
+    -- reconcile_refund waits for the booking, and a notice for the same payment could deadlock with it.
     CREATE FUNCTION app_private.claim_refund()
         RETURNS TABLE (obligation uuid, token uuid, claimed_until timestamptz, state text, accountable text,
             checks integer, closed_at timestamptz, provider text, live boolean, account_id text, payment_id text,
@@ -489,6 +491,7 @@ BEGIN
             shown integer;
         BEGIN
             -- Take the booking first, as admission and notices do, so that no two of them wait for each other.
+            -- This holds only if the claim was committed first; see claim_refund.
             PERFORM 1 FROM public.bookings WHERE id = (
                 SELECT k.booking_id FROM public.refund_obligations d
                     JOIN public.booking_payments k ON k.id = d.payment_row_id WHERE d.id = p_obligation
@@ -709,15 +712,17 @@ BEGIN
         END
         $body$;
 
-    -- Runs at commit. A paid booking needs its payment record; a paid booking that is off needs its obligation.
+    -- Runs at commit. A paid booking needs its payment record, for the price it shows; a paid booking that is off needs
+    -- its obligation.
     CREATE FUNCTION app_private.check_paid_booking() RETURNS trigger
         LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
         AS $body$
         DECLARE
             b record;
             paid uuid;
+            amount integer;
         BEGIN
-            SELECT id, status, payment_status, payment_provider, payment_id INTO b
+            SELECT id, status, payment_status, payment_provider, payment_id, price_minor INTO b
                 FROM public.bookings WHERE id = NEW.id;
             IF NOT FOUND THEN
                 RAISE EXCEPTION 'name the business before changing a payment' USING ERRCODE = '23514';
@@ -725,13 +730,16 @@ BEGIN
             IF b.payment_status NOT IN ('paid', 'refunded') THEN
                 RETURN NULL;
             END IF;
-            SELECT id INTO paid FROM public.booking_payments
+            SELECT id, amount_minor INTO paid, amount FROM public.booking_payments
                 WHERE booking_id = b.id AND provider = b.payment_provider AND payment_id = b.payment_id;
             IF paid IS NULL AND b.payment_status = 'refunded' THEN
                 RETURN NULL; -- refunded before the ledger opened
             END IF;
             IF paid IS NULL THEN
                 RAISE EXCEPTION 'a paid booking needs its payment record' USING ERRCODE = '23514';
+            END IF;
+            IF amount <> b.price_minor THEN
+                RAISE EXCEPTION 'the price of a paid booking is what was paid' USING ERRCODE = '23514';
             END IF;
             IF b.status IN ('cancelled', 'expired')
                 AND NOT EXISTS (SELECT 1 FROM public.refund_obligations WHERE payment_row_id = paid) THEN

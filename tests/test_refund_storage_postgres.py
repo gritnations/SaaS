@@ -1154,6 +1154,20 @@ def test_a_booking_is_not_marked_paid_without_a_payment_record(shop: Shop) -> No
     assert shop.shown(booking) == ("pending_payment", "awaiting")
 
 
+def test_a_booking_is_not_marked_paid_at_another_price(shop: Shop) -> None:
+    """A price changed after the payment was recorded keeps the booking unpaid until it is put back."""
+    booking, payment = shop.booking(), "pay_" + secrets.token_hex(6)
+    price = "UPDATE bookings SET price_minor = %s WHERE id = %s"
+    pay = PAY, ("confirmed", "acme", payment, booking)
+    assert shop.refunds.ask(API, shop.id, shop.record(booking, payment)) == ("recorded",)
+    for other in (1600, 1400):
+        assert shop.refunds.ask(API, shop.id, (price, (other, booking))) == 1
+        assert shop.refunds.ask(API, shop.id, pay) == REFUSED
+        assert shop.shown(booking) == ("pending_payment", "awaiting")
+    assert shop.refunds.ask(API, shop.id, (price, (1500, booking)), pay) == 1
+    assert shop.refunds.ask(API, shop.id, (price, (1600, booking))) == DENIED
+
+
 def test_a_late_payment_is_saved_with_its_debt(shop: Shop) -> None:
     """The payment, the expired booking and the debt are one transaction; leaving the debt out saves none of it."""
     for with_debt in (True, False):
