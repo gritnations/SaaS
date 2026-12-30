@@ -1590,6 +1590,19 @@ def test_an_older_look_never_replaces_a_newer_one(shop: Shop) -> None:
     assert shop.shown(booking) == ("confirmed", "paid"), "control: a later failure still counts"
 
 
+def test_the_look_for_newer_evidence_can_use_its_index(refunds: Refunds) -> None:
+    """``apply_refund_notice`` asks this while it holds the booking. Row security must not keep it from the index."""
+    question = (
+        "EXPLAIN SELECT 1 FROM public.refund_history "
+        "WHERE payment_row_id = gen_random_uuid() AND kind = 'observed' AND at >= now()"
+    )
+    with refunds.superuser.transaction(force_rollback=True):
+        run(refunds.superuser, "SET LOCAL enable_seqscan = off")
+        run(refunds.superuser, f"SET LOCAL ROLE {OPERATIONS}")
+        plan = "".join(row[0] for row in run(refunds.superuser, question).fetchall())
+    assert "refund_history_observed_idx" in plan
+
+
 def test_a_notice_changes_nothing_while_the_gate_says_legacy(shop: Shop) -> None:
     """It could record a debt or change a booking, which is for the old path to decide. At ``stopped`` it may."""
     booking, payment = shop.paid()

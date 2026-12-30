@@ -146,6 +146,7 @@ BEGIN
         ),
         detail         jsonb       NOT NULL DEFAULT '{}'
     );
+    CREATE INDEX refund_history_observed_idx ON refund_history (payment_row_id, at) WHERE kind = 'observed';
 
     CREATE TABLE retained_payment_notices (
         id            uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
