@@ -1,4 +1,4 @@
-"""The upgrade to 0040 with two businesses already present, then the checks under real, limited logins.
+"""The upgrade from 0039 with two businesses already present, then the checks under real, limited logins.
 
 Skipped unless ``UPGRADE_TEST_SERVER_URL`` is set: a superuser's connection to a fresh, disposable PostgreSQL server.
 ``scripts/upgrade_check.sh`` starts one in a container, runs this file and fails if anything is skipped. A server that
@@ -13,12 +13,13 @@ Four logins, each with its own password and its own connections. No test uses ``
     * ``isolation_check`` runs the paired checks. It has the rights of ``app_api``, owns nothing, does not skip row
       security, and may not switch to ``app_api``.
 
-What these tests establish: 0040 applies to a database at 0039 that holds two businesses, and changes none of their
-rows; the team service works as ``app_api``; and with row security applying, each business reads and changes its own
-rows and none of the other's, while the lookup still reports that the other business holds an address.
+What these tests establish: 0040 and what follows it apply to a database at 0039 that holds two businesses, and
+change none of their rows; the team service works as ``app_api``; and with row security applying, each business reads
+and changes its own rows and none of the other's, while the lookup still reports that the other business holds an
+address.
 
 What they do not establish: that businesses are kept apart on a deployed database. The migrations hold no row policy
-yet, so the policies here are samples for three tables, and ``app_api`` itself still skips row security.
+for ``app_api`` yet, so the policies here are samples for three tables, and ``app_api`` itself still skips row security.
 """
 
 import os
@@ -56,7 +57,15 @@ API = "app_api"
 ISOLATED = "isolation_check"
 HOST_ROLES = ("anon", "authenticated", "service_role")
 CLOSED = ("bookings", "services", "weekly_hours")
-"""Tables with records and no policy: a login that row security applies to sees nothing in them."""
+"""Tables with records and no policy for this login: when row security applies to it, it sees nothing in them."""
+ADDED: dict[str, list[str]] = {
+    "booking_payments": [],
+    "refund_obligations": [],
+    "refund_history": [],
+    "retained_payment_notices": [],
+    "refund_gate": ["(t,legacy)"],
+}
+"""The tables that migrations after 0040 add, and what they hold right after the upgrade."""
 
 
 @dataclass(frozen=True)
@@ -298,7 +307,7 @@ def test_the_upgrade_runs_from_0039_and_changes_no_row(upgraded: Upgraded) -> No
     for table in (*POLICIES, *CLOSED):
         for business in (upgraded.a, upgraded.b):
             assert any(business.id in row for row in upgraded.before[table]), f"{table} held {business.slug}"
-    assert upgraded.after == upgraded.before
+    assert upgraded.after == upgraded.before | ADDED
 
 
 # Who the checks run as.

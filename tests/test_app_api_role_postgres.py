@@ -1,7 +1,7 @@
 """Tests for the limited database role the API is meant to connect as, against a real PostgreSQL database.
 
 Skipped unless ``BOOKING_TEST_DATABASE_URL`` is set. The database must have every migration applied,
-including 0037. The tests connect as the database owner and switch to ``app_api`` with ``SET ROLE``, so no
+including 0041. The tests connect as the database owner and switch to ``app_api`` with ``SET ROLE``, so no
 password for the limited role is needed, and everything the permission checks do is rolled back.
 
 What these tests establish: ``app_api`` holds exactly the table and column privileges the code uses and nothing
@@ -63,6 +63,14 @@ EXPECTED = {
     "google_connections": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "google_sign_ins": {"SELECT", "INSERT", "DELETE"},
 }
+REFUND_TABLES = {
+    "booking_payments",
+    "refund_obligations",
+    "refund_history",
+    "retained_payment_notices",
+    "refund_gate",
+}
+"""The tables of 0041. The role holds nothing on them; it reaches them only through the operations it may run."""
 # UPDATE on businesses is granted column by column (0037), so it does not show as a table privilege above.
 PAYMENT_COLUMNS = {"payments_enabled", "pay_online", "pay_at_venue", "payment_account_id"}
 PLAN_COLUMNS = {"plan", "plan_status", "plan_ends_at", "billing_subscription_id", "billing_customer_id"}
@@ -181,8 +189,8 @@ def test_the_role_has_exactly_the_privileges_the_code_uses(
     }
     assert {table: privileges for table, privileges in held.items() if privileges} == EXPECTED
     # The migration ledger (0015) is owner-only: it may exist, and the loop above already shows it holds nothing.
-    assert set(held) - {"schema_migrations"} == set(
-        EXPECTED
+    assert (
+        set(held) - {"schema_migrations"} == set(EXPECTED) | REFUND_TABLES
     ), "a table exists that this test and migration 0014 do not know about"
 
 
