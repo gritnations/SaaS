@@ -449,15 +449,16 @@ def test_slug_search_and_retry_exhaustion_fail_explicitly(
     owners.create_business(str(uuid.uuid4()), _new(name))
     owners.create_business(str(uuid.uuid4()), _new(name))
 
-    # 1. Candidate search exhaustion.
+    # 1. Sequential candidates occupied: random-suffix fallback succeeds cleanly.
     monkeypatch.setattr(owner_module, "_MAX_SLUG_SEARCH", 2)
-    with pytest.raises(ConflictError, match="Could not allocate a unique business address"):
-        owners.create_business(str(uuid.uuid4()), _new(name))
+    third = owners.create_business(str(uuid.uuid4()), _new(name))
+    assert third.slug not in {prefix, f"{prefix}-2"}
+    assert third.slug.startswith(f"{prefix}-")
     assert _count_rows_for_prefix(signup_env.owner_url, prefix) == {
-        "businesses": 2,
-        "business_members": 2,
-        "services": 2,
-        "weekly_hours": 10,
+        "businesses": 3,
+        "business_members": 3,
+        "services": 3,
+        "weekly_hours": 15,
     }
 
     # 2. Collision retry exhaustion (every INSERT INTO businesses collides on businesses_slug_key).

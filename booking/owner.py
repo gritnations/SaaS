@@ -12,6 +12,7 @@ Customer details leave the database only through this module, and only to a memb
 
 import logging
 import re
+import secrets
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
@@ -1045,6 +1046,7 @@ REMINDER_TESTS_PER_HOUR = 5
 _SLUG_CONSTRAINT = "businesses_slug_key"
 _ACCOUNT_BUSINESS_CONSTRAINT = "business_members_one_business_per_account"
 _MAX_SLUG_SEARCH = 100
+_MAX_RANDOM_SLUG_SEARCH = 10
 _MAX_SLUG_RETRIES = 10
 
 
@@ -1250,6 +1252,15 @@ class OwnerService:
                         ).fetchone() == (None,):
                             slug = candidate
                             break
+                    if slug is None:
+                        for _rand_step in range(_MAX_RANDOM_SLUG_SEARCH):
+                            suffix = f"-{secrets.token_hex(3)}"
+                            candidate = base[: 40 - len(suffix)].rstrip("-") + suffix
+                            if connection.execute(
+                                "SELECT app_private.business_id_for_slug(%s)", (candidate,)
+                            ).fetchone() == (None,):
+                                slug = candidate
+                                break
                     if slug is None:
                         raise ConflictError("Could not allocate a unique business address. Please try again.")
                     # The identifier is made here, so the transaction can act for the new business before saving it.
