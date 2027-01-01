@@ -1042,6 +1042,12 @@ REMINDER_TESTS_PER_HOUR = 5
 """Test reminders one business may send to its owner in an hour."""
 
 
+_SLUG_CONSTRAINT = "businesses_slug_key"
+_ACCOUNT_BUSINESS_CONSTRAINT = "business_members_one_business_per_account"
+_MAX_SLUG_SEARCH = 100
+_MAX_SLUG_RETRIES = 10
+
+
 class OwnerService:
     """Owner operations backed by PostgreSQL."""
 
@@ -1225,72 +1231,90 @@ class OwnerService:
         if (new.business_type == "other") != bool(new.business_type_other):
             raise InvalidChangeError("Describe the business when its type is other.")
         base = slugify(new.name)
-        try:
-            with self._database.connection() as connection:
-                if connection.execute("SELECT app_private.business_ids_for_user(%s)", (account,)).fetchone():
-                    raise ConflictError("This account already has a business.")
-                slug = base
-                counter = 2
-                while connection.execute("SELECT app_private.business_id_for_slug(%s)", (slug,)).fetchone() != (None,):
-                    suffix = f"-{counter}"
-                    slug = base[: 40 - len(suffix)].rstrip("-") + suffix
-                    counter += 1
-                # The identifier is made here, so the transaction can act for the new business before saving it.
-                new_id = str(uuid.uuid4())
-                set_business(connection, new_id)
-                row: Any = connection.execute(
-                    "INSERT INTO businesses (id, slug, name, business_type, business_type_other, plan, contact_email, "
-                    "time_zone, currency, account_email, trial_plan, trial_ends_at) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-                    "CASE WHEN %s::boolean THEN now() + make_interval(days => %s) END) "
-                    "RETURNING id::text, trial_ends_at",
-                    (
-                        new_id,
-                        slug,
-                        new.name,
-                        new.business_type,
-                        new.business_type_other,
-                        new.plan,
-                        new.contact_email,
-                        time_zone,
-                        currency,
-                        new.account_email,
-                        new.trial_plan,
-                        new.trial_plan is not None,
-                        TRIAL_DAYS,
-                    ),
-                ).fetchone()
-                business_id, trial_ends_at = str(row[0]), row[1]
-                connection.execute(
-                    "INSERT INTO business_members (business_id, user_id, role, display_name) "
-                    "VALUES (%s, %s, 'owner', %s)",
-                    (business_id, account, new.owner_name),
-                )
-                service_slug, service_name, minutes, price = DEFAULT_SERVICE
-                connection.execute(
-                    "INSERT INTO services (business_id, slug, name, duration_minutes, price_minor, sort_order) "
-                    "VALUES (%s, %s, %s, %s, %s, 1)",
-                    (business_id, service_slug, service_name, minutes, price),
-                )
-                for weekday, start, end in DEFAULT_HOURS:
+        counter = 1
+        for _attempt in range(_MAX_SLUG_RETRIES):
+            try:
+                with self._database.connection() as connection:
+                    if connection.execute("SELECT app_private.business_ids_for_user(%s)", (account,)).fetchone():
+                        raise ConflictError("This account already has a business.")
+                    slug: str | None = None
+                    for _step in range(_MAX_SLUG_SEARCH):
+                        if counter == 1:
+                            candidate = base
+                        else:
+                            suffix = f"-{counter}"
+                            candidate = base[: 40 - len(suffix)].rstrip("-") + suffix
+                        counter += 1
+                        if connection.execute(
+                            "SELECT app_private.business_id_for_slug(%s)", (candidate,)
+                        ).fetchone() == (None,):
+                            slug = candidate
+                            break
+                    if slug is None:
+                        raise ConflictError("Could not allocate a unique business address. Please try again.")
+                    # The identifier is made here, so the transaction can act for the new business before saving it.
+                    new_id = str(uuid.uuid4())
+                    set_business(connection, new_id)
+                    row: Any = connection.execute(
+                        "INSERT INTO businesses (id, slug, name, business_type, business_type_other, plan, "
+                        "contact_email, time_zone, currency, account_email, trial_plan, trial_ends_at) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
+                        "CASE WHEN %s::boolean THEN now() + make_interval(days => %s) END) "
+                        "RETURNING id::text, trial_ends_at",
+                        (
+                            new_id,
+                            slug,
+                            new.name,
+                            new.business_type,
+                            new.business_type_other,
+                            new.plan,
+                            new.contact_email,
+                            time_zone,
+                            currency,
+                            new.account_email,
+                            new.trial_plan,
+                            new.trial_plan is not None,
+                            TRIAL_DAYS,
+                        ),
+                    ).fetchone()
+                    business_id, trial_ends_at = str(row[0]), row[1]
                     connection.execute(
-                        "INSERT INTO weekly_hours (business_id, weekday, start_time, end_time) VALUES (%s, %s, %s, %s)",
-                        (business_id, weekday, start, end),
+                        "INSERT INTO business_members (business_id, user_id, role, display_name) "
+                        "VALUES (%s, %s, 'owner', %s)",
+                        (business_id, account, new.owner_name),
                     )
-        except errors.UniqueViolation:
-            raise ConflictError("This account already has a business.") from None
-        return Membership(
-            slug=slug,
-            name=new.name,
-            role="owner",
-            display_name=new.owner_name,
-            plan=new.plan,
-            plan_status="active",
-            trial_ends_at=trial_ends_at,
-            online_payments=online_payments_allowed(new.plan, trial_ends_at, datetime.now(UTC)),
-            time_zone=time_zone,
-            trial_plan=new.trial_plan,
-        )
+                    service_slug, service_name, minutes, price = DEFAULT_SERVICE
+                    connection.execute(
+                        "INSERT INTO services (business_id, slug, name, duration_minutes, price_minor, sort_order) "
+                        "VALUES (%s, %s, %s, %s, %s, 1)",
+                        (business_id, service_slug, service_name, minutes, price),
+                    )
+                    for weekday, start, end in DEFAULT_HOURS:
+                        connection.execute(
+                            "INSERT INTO weekly_hours (business_id, weekday, start_time, end_time) "
+                            "VALUES (%s, %s, %s, %s)",
+                            (business_id, weekday, start, end),
+                        )
+                    return Membership(
+                        slug=slug,
+                        name=new.name,
+                        role="owner",
+                        display_name=new.owner_name,
+                        plan=new.plan,
+                        plan_status="active",
+                        trial_ends_at=trial_ends_at,
+                        online_payments=online_payments_allowed(new.plan, trial_ends_at, datetime.now(UTC)),
+                        time_zone=time_zone,
+                        trial_plan=new.trial_plan,
+                    )
+            except errors.UniqueViolation as exc:
+                constraint = exc.diag.constraint_name
+                if constraint == _ACCOUNT_BUSINESS_CONSTRAINT:
+                    raise ConflictError("This account already has a business.") from None
+                if constraint == _SLUG_CONSTRAINT:
+                    continue
+                raise
+        raise ConflictError("Could not allocate a unique business address. Please try again.")
 
     def bookings(self, account: str, slug: str, start: date, days: int) -> tuple[Business, list[OwnerBooking]]:
         """List bookings that start within a run of local days, with customer details.

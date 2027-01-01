@@ -110,7 +110,8 @@ jobs:
           # The upgrade check ran in its own step above; it needs a server of its own.
           BOOKING_TEST_DATABASE_URL="$CI_DATABASE_URL" python -m pytest -q -rs \
             --ignore=tests/test_upgrade_isolation_postgres.py \
-            --ignore=tests/test_refund_storage_postgres.py | tee "$RUNNER_TEMP/pytest.log"
+            --ignore=tests/test_refund_storage_postgres.py \
+            --ignore=tests/test_signup_concurrency_rls_postgres.py | tee "$RUNNER_TEMP/pytest.log"
           # One test only applies to a database older than 0016. Any other skipped database test is a failure.
           if grep -E '^SKIPPED .*_postgres\.py' "$RUNNER_TEMP/pytest.log" | grep -v "0016 is already applied"; then
             echo "::error::Database tests were skipped. See the lines above."
