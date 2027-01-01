@@ -11,7 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from contracts import Plan
-from postgres import Database
+from postgres import Database, set_business
 
 NEAR_PERCENT = 80
 """The share of the limit, in percent, at which the owner is first warned."""
@@ -191,6 +191,7 @@ def count_sent(database: Database, business_id: str) -> list[tuple[Crossing, int
     """
     due: list[tuple[Crossing, int, int]] = []
     with database.connection() as connection:
+        set_business(connection, business_id)
         row: Any = connection.execute(_COUNT, (business_id,)).fetchone()
         sent, limit = int(row[0]), row[1]
         if limit is None:

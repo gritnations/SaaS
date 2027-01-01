@@ -237,7 +237,9 @@ def test_a_refused_message_never_breaks_the_booking_change(
     mailer = FakeMailer()
     notifier = Notifier(database=None, mailer=mailer, site_url=None)  # type: ignore[arg-type]
     context = Context(**{**CONTEXT, "customer_email": "old address@example.com"})
-    monkeypatch.setattr(notifier, "_context", lambda kind, booking_id, token: ("business-id", context))
+    monkeypatch.setattr(
+        notifier, "_context", lambda kind, booking_id, token, business_id=None: ("business-id", context)
+    )
     with caplog.at_level(logging.WARNING, logger="booking.notify"):
         notifier.booking_event("confirmed", "booking-id", None)
     assert mailer.sent == []
