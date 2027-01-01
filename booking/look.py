@@ -26,7 +26,7 @@ from pydantic import BaseModel, StringConstraints
 from booking.owner import InvalidChangeError, OwnerService
 from booking.service import PAID_PLANS, NotFoundError
 from contracts import STRICT
-from postgres import Database
+from postgres import Database, set_business
 
 LOGO_MAX_BYTES = 102_400
 """The largest logo accepted, in bytes (100 KB). The API takes a body this large on the logo upload route only
@@ -468,12 +468,14 @@ class LookService:
             NotFoundError: If the business does not exist.
         """
         with self._database.connection() as connection:
-            row: Any = connection.execute("SELECT id::text FROM businesses WHERE slug = %s", (slug,)).fetchone()
-            if row is None:
+            found = connection.execute("SELECT app_private.business_id_for_slug(%s)", (slug,)).fetchone()
+            if found is None or found[0] is None:
                 raise NotFoundError("Business not found.")
-            if not self._allowed(connection, row[0]):
+            business_id = str(found[0])
+            set_business(connection, business_id)
+            if not self._allowed(connection, business_id):
                 return None
-            return self._look(connection, row[0], "published")
+            return self._look(connection, business_id, "published")
 
     def logo(self, slug: str, logo_id: str) -> Logo:
         """Give a logo that a business's draft or published look uses.
@@ -494,10 +496,14 @@ class LookService:
         if re.fullmatch(LOGO_ID_PATTERN, logo_id) is None:
             raise NotFoundError("Logo not found.")
         with self._database.connection() as connection:
+            found = connection.execute("SELECT app_private.business_id_for_slug(%s)", (slug,)).fetchone()
+            if found is None or found[0] is None:
+                raise NotFoundError("Logo not found.")
+            business_id = str(found[0])
+            set_business(connection, business_id)
             row: Any = connection.execute(
-                "SELECT l.content_type, l.data FROM business_logos l JOIN businesses b ON b.id = l.business_id "
-                "WHERE b.slug = %s AND l.id = %s::uuid",
-                (slug, logo_id),
+                "SELECT l.content_type, l.data FROM business_logos l WHERE l.business_id = %s AND l.id = %s::uuid",
+                (business_id, logo_id),
             ).fetchone()
             if row is None:
                 raise NotFoundError("Logo not found.")
