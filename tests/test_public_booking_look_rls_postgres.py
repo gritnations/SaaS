@@ -30,7 +30,7 @@ from booking.look import LookService
 from booking.notify import Notifier
 from booking.service import BookingRequest, BookingService, NotFoundError, PaymentUnavailableError
 from mail import Message
-from payments.base import CheckoutOrder, CheckoutSession, ProviderUnavailableError
+from payments.base import CheckoutOrder, HostedCheckout, ProviderUnavailableError
 from postgres import Database, DatabaseSettings
 from scripts import migrate
 
@@ -88,9 +88,22 @@ class _SimulatedMailer:
 class _FailingPayments:
     """Payment provider stub that always raises ``ProviderUnavailableError``."""
 
-    def start_checkout(self, order: CheckoutOrder) -> CheckoutSession:
+    def start_checkout(self, order: CheckoutOrder) -> HostedCheckout:
         """Simulate a payment provider outage."""
         raise ProviderUnavailableError("simulated outage")
+
+
+class _SucceedingPayments:
+    """Payment provider stub that returns a fixed checkout session."""
+
+    def __init__(self, checkout_id: str, checkout_url: str) -> None:
+        """Store the deterministic checkout identifier and URL to return."""
+        self._checkout_id = checkout_id
+        self._checkout_url = checkout_url
+
+    def start_checkout(self, order: CheckoutOrder) -> HostedCheckout:
+        """Return the configured checkout session."""
+        return HostedCheckout(checkout_id=self._checkout_id, checkout_url=self._checkout_url)
 
 
 def _url(base: str, user: str, password: str, dbname: str) -> str:
@@ -391,3 +404,51 @@ def test_checkout_failure_releases_hold_under_nobypassrls(public_env: PublicEnv)
             (public_env.biz_b,),
         ).fetchone()
         assert row == ("expired",)
+
+
+def test_checkout_success_persists_checkout_id_under_nobypassrls(public_env: PublicEnv) -> None:
+    """Successful checkout persists checkout_id on the right tenant's hold under NOBYPASSRLS."""
+    expected_id = f"cs_test_{secrets.token_hex(8)}"
+    expected_url = f"https://checkout.example.com/pay/{expected_id}"
+    bookings = BookingService(
+        public_env.limited_db,
+        payments=_SucceedingPayments(expected_id, expected_url),  # type: ignore[arg-type]
+        site_url="https://book.example.com",
+    )
+    with psycopg.connect(public_env.owner_url) as conn:
+        before_a_row = conn.execute(
+            "SELECT count(*) FROM bookings WHERE business_id = %s", (public_env.biz_a,)
+        ).fetchone()
+        assert before_a_row is not None
+        before_a = int(before_a_row[0])
+
+    target_day = (datetime.now(UTC) + timedelta(days=5)).date()
+    _, _, days = bookings.availability(public_env.slug_b, "paid-cut", target_day, days=1)
+    assert len(days) == 1 and days[0].slots
+    slot_time = days[0].slots[0].starts_at.strftime("%H:%M")
+
+    customer_email = f"paid-{secrets.token_hex(4)}@example.com"
+    req = BookingRequest(
+        service="paid-cut",
+        date=target_day,
+        time=slot_time,
+        name="Taylor Checkout",
+        email=customer_email,
+        phone=None,
+        note=None,
+    )
+    confirmation = bookings.create_booking(public_env.slug_b, req)
+    assert confirmation.status == "pending_payment"
+    assert confirmation.payment_status == "awaiting"
+    assert confirmation.checkout_url == expected_url
+
+    with psycopg.connect(public_env.owner_url) as conn:
+        row = conn.execute(
+            "SELECT status, payment_status, checkout_id FROM bookings " "WHERE business_id = %s AND reference = %s",
+            (public_env.biz_b, confirmation.reference),
+        ).fetchone()
+        assert row == ("pending_payment", "awaiting", expected_id)
+        after_a_row = conn.execute(
+            "SELECT count(*) FROM bookings WHERE business_id = %s", (public_env.biz_a,)
+        ).fetchone()
+        assert after_a_row == (before_a,)
