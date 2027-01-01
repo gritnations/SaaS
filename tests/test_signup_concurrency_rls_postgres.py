@@ -78,32 +78,34 @@ def _copy_app_api_privileges(conn: psycopg.Connection[tuple[object, ...]], targe
     conn.execute(sql.SQL("GRANT USAGE ON SCHEMA public, app_private TO {}").format(ident))
     # Table-level and column-level privileges on sign-up tables (matching app_api exactly).
     conn.execute(sql.SQL("GRANT SELECT, INSERT ON public.businesses TO {}").format(ident))
-    update_cols = [
-        str(row[0])
-        for row in conn.execute(
-            "SELECT a.attname FROM pg_attribute a "
-            "WHERE a.attrelid = 'public.businesses'::regclass AND a.attnum > 0 AND NOT a.attisdropped "
-            "AND has_column_privilege('app_api', a.attrelid, a.attname, 'UPDATE') ORDER BY a.attnum"
-        ).fetchall()
-    ]
-    if update_cols:
-        col_list = sql.SQL(", ").join(sql.Identifier(c) for c in update_cols)
-        conn.execute(sql.SQL("GRANT UPDATE ({}) ON public.businesses TO {}").format(col_list, ident))
     conn.execute(sql.SQL("GRANT SELECT, INSERT, DELETE ON public.business_members TO {}").format(ident))
+    for table in ("businesses", "business_members"):
+        update_cols = [
+            str(row[0])
+            for row in conn.execute(
+                "SELECT a.attname FROM pg_attribute a "
+                "WHERE a.attrelid = (%s)::regclass AND a.attnum > 0 AND NOT a.attisdropped "
+                "AND has_column_privilege('app_api', a.attrelid, a.attname, 'UPDATE') ORDER BY a.attnum",
+                (f"public.{table}",),
+            ).fetchall()
+        ]
+        if update_cols:
+            col_list = sql.SQL(", ").join(sql.Identifier(c) for c in update_cols)
+            conn.execute(sql.SQL("GRANT UPDATE ({}) ON public.{} TO {}").format(col_list, sql.Identifier(table), ident))
     conn.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON public.services TO {}").format(ident))
     conn.execute(sql.SQL("GRANT SELECT, INSERT, DELETE ON public.weekly_hours TO {}").format(ident))
-    # Lookup functions granted to app_api (copied dynamically from pg_proc).
-    funcs = [
-        str(row[0])
-        for row in conn.execute(
-            "SELECT p.oid::regprocedure::text FROM pg_proc p "
+    # Lookup functions granted to app_api (granted inside PostgreSQL via regprocedure, no Python SQL concatenation).
+    conn.execute(
+        sql.SQL(
+            "DO $grant$ DECLARE f regprocedure; BEGIN "
+            "FOR f IN SELECT p.oid::regprocedure FROM pg_proc p "
             "JOIN pg_namespace n ON n.oid = p.pronamespace "
             "WHERE n.nspname = 'app_private' AND has_function_privilege('app_api', p.oid, 'EXECUTE') "
-            "AND p.proowner = current_user::regrole ORDER BY 1"
-        ).fetchall()
-    ]
-    for fn in funcs:
-        conn.execute(sql.SQL("GRANT EXECUTE ON FUNCTION " + fn + " TO {}").format(ident))
+            "AND p.proowner = current_user::regrole ORDER BY 1 LOOP "
+            "EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO %I', f, {}); "
+            "END LOOP; END $grant$;"
+        ).format(sql.Literal(target_role))
+    )
 
 
 def _install_temporary_non_deployed_policies(conn: psycopg.Connection[tuple[object, ...]], target_role: str) -> None:
@@ -293,7 +295,7 @@ def test_catalog_constraints_and_limited_role_equivalence(signup_env: SignupEnv)
         ).fetchone()
         assert attrs == (False, False, False, False, False, 0)
 
-        # 3. Effective table privilege equivalence with app_api on sign-up tables.
+        # 3. Effective table and column privilege equivalence with app_api on sign-up tables.
         for table in SIGNUP_TABLES:
             for priv in ("SELECT", "INSERT", "UPDATE", "DELETE"):
                 app_has = conn.execute(
@@ -302,7 +304,26 @@ def test_catalog_constraints_and_limited_role_equivalence(signup_env: SignupEnv)
                 lim_has = conn.execute(
                     "SELECT has_table_privilege(%s, %s, %s)", (LIMITED, f"public.{table}", priv)
                 ).fetchone()
-                assert lim_has == app_has, f"Privilege mismatch on {table} {priv}: {lim_has} != {app_has}"
+                assert lim_has == app_has, f"Table privilege mismatch on {table} {priv}: {lim_has} != {app_has}"
+            cols = [
+                str(r[0])
+                for r in conn.execute(
+                    "SELECT a.attname FROM pg_attribute a "
+                    "WHERE a.attrelid = (%s)::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum",
+                    (f"public.{table}",),
+                ).fetchall()
+            ]
+            for col in cols:
+                for priv in ("SELECT", "INSERT", "UPDATE"):
+                    app_col = conn.execute(
+                        "SELECT has_column_privilege('app_api', %s, %s, %s)", (f"public.{table}", col, priv)
+                    ).fetchone()
+                    lim_col = conn.execute(
+                        "SELECT has_column_privilege(%s, %s, %s, %s)", (LIMITED, f"public.{table}", col, priv)
+                    ).fetchone()
+                    assert (
+                        lim_col == app_col
+                    ), f"Column privilege mismatch on {table}.{col} {priv}: {lim_col} != {app_col}"
 
         # 4. Temporary non-deployed RLS policies are present on all four sign-up tables.
         policies = conn.execute(
