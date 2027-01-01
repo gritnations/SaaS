@@ -1141,7 +1141,11 @@ class Notifier:
         with self._database.connection() as connection:
             if business_id is not None:
                 set_business(connection, business_id)
-            row: Any = connection.execute(_CONTEXT_QUERY, (booking_id,)).fetchone()
+                row: Any = connection.execute(
+                    f"{_CONTEXT_QUERY} AND b.business_id = %s", (booking_id, business_id)
+                ).fetchone()
+            else:
+                row = connection.execute(_CONTEXT_QUERY, (booking_id,)).fetchone()
         if row is None:
             return None
         link = self._links.manage(row[2], row[6], token) if self._links and token else None

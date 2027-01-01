@@ -407,3 +407,33 @@ def test_cross_tenant_and_unset_context_fail_closed(notify_env: NotifyEnv) -> No
     with notify_env.limited_db.connection() as conn:
         set_business(conn, notify_env.biz_b)
         assert read_usage(conn, notify_env.biz_b).sent == 2
+
+
+def test_bypassrls_role_blocks_cross_tenant_booking_context(notify_env: NotifyEnv) -> None:
+    """Even under a BYPASSRLS role, supplying business A with booking B sends nothing and writes no log or usage."""
+    bypass_db = Database(
+        DatabaseSettings.from_env({"DATABASE_URL": notify_env.owner_url, "DATABASE_POOL_MAX_SIZE": "2"})
+    )
+    try:
+        with bypass_db.connection() as conn:
+            row = conn.execute("SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user").fetchone()
+            assert row == (True,)
+
+        before_a_logs = len(_email_log_rows(notify_env.owner_url, notify_env.biz_a))
+        before_b_logs = len(_email_log_rows(notify_env.owner_url, notify_env.biz_b))
+        with bypass_db.connection() as conn:
+            before_a_sent = read_usage(conn, notify_env.biz_a).sent
+            before_b_sent = read_usage(conn, notify_env.biz_b).sent
+
+        mailer = _SimulatedMailer()
+        notifier = Notifier(bypass_db, mailer, None)
+        notifier.booking_event("confirmed", notify_env.booking_b, None, business_id=notify_env.biz_a)
+
+        assert mailer.sent == []
+        assert len(_email_log_rows(notify_env.owner_url, notify_env.biz_a)) == before_a_logs
+        assert len(_email_log_rows(notify_env.owner_url, notify_env.biz_b)) == before_b_logs
+        with bypass_db.connection() as conn:
+            assert read_usage(conn, notify_env.biz_a).sent == before_a_sent
+            assert read_usage(conn, notify_env.biz_b).sent == before_b_sent
+    finally:
+        bypass_db.close()
