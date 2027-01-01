@@ -132,48 +132,69 @@ def signup_env() -> Iterator[SignupEnv]:
     server_url = os.environ[URL_ENV]
     migrator_pw = secrets.token_urlsafe(24)
     limited_pw = secrets.token_urlsafe(24)
+    created_db = False
+    created_limited = False
+    created_migrator = False
+    limited_db: Database | None = None
 
-    with psycopg.connect(server_url, autocommit=True) as admin:
-        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(DATABASE)))
-        admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(LIMITED)))
-        exists = admin.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (MIGRATOR,)).fetchone()
-        if exists:
+    try:
+        with psycopg.connect(server_url, autocommit=True) as admin:
+            if admin.execute("SELECT 1 FROM pg_database WHERE datname = %s", (DATABASE,)).fetchone():
+                raise RuntimeError(f"Refusing to run: database {DATABASE!r} already exists.")
+            if admin.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (LIMITED,)).fetchone():
+                raise RuntimeError(f"Refusing to run: role {LIMITED!r} already exists.")
+            migrator_exists = admin.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (MIGRATOR,)).fetchone()
+            if migrator_exists:
+                if not admin.execute("SELECT 1 FROM pg_database WHERE datname = 'upgrade_check'").fetchone():
+                    raise RuntimeError(
+                        f"Refusing to alter existing role {MIGRATOR!r} outside the disposable upgrade_check harness."
+                    )
+                admin.execute(
+                    sql.SQL("ALTER ROLE {} WITH PASSWORD {}").format(sql.Identifier(MIGRATOR), sql.Literal(migrator_pw))
+                )
+            else:
+                admin.execute(
+                    sql.SQL(
+                        "CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB CREATEROLE "
+                        "NOREPLICATION BYPASSRLS NOINHERIT"
+                    ).format(sql.Identifier(MIGRATOR), sql.Literal(migrator_pw))
+                )
+                created_migrator = True
             admin.execute(
-                sql.SQL("ALTER ROLE {} WITH PASSWORD {}").format(sql.Identifier(MIGRATOR), sql.Literal(migrator_pw))
+                sql.SQL("CREATE DATABASE {} OWNER {}").format(sql.Identifier(DATABASE), sql.Identifier(MIGRATOR))
             )
-        else:
+            created_db = True
             admin.execute(
                 sql.SQL(
-                    "CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB CREATEROLE "
-                    "NOREPLICATION BYPASSRLS NOINHERIT"
-                ).format(sql.Identifier(MIGRATOR), sql.Literal(migrator_pw))
+                    "CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE "
+                    "NOREPLICATION NOBYPASSRLS NOINHERIT"
+                ).format(sql.Identifier(LIMITED), sql.Literal(limited_pw))
             )
-        admin.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(sql.Identifier(DATABASE), sql.Identifier(MIGRATOR)))
-        admin.execute(
-            sql.SQL(
-                "CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE "
-                "NOREPLICATION NOBYPASSRLS NOINHERIT"
-            ).format(sql.Identifier(LIMITED), sql.Literal(limited_pw))
-        )
+            created_limited = True
 
-    owner_url = _url(server_url, MIGRATOR, migrator_pw, DATABASE)
-    limited_url = _url(server_url, LIMITED, limited_pw, DATABASE)
+        owner_url = _url(server_url, MIGRATOR, migrator_pw, DATABASE)
+        limited_url = _url(server_url, LIMITED, limited_pw, DATABASE)
 
-    migrations_dir = Path(__file__).resolve().parent.parent / "migrations"
-    with psycopg.connect(owner_url, autocommit=False) as conn:
-        assert migrate.run(conn, migrations_dir) > 0
-        _copy_app_api_privileges(conn, LIMITED)
-        _install_temporary_non_deployed_policies(conn, LIMITED)
-        conn.commit()
+        migrations_dir = Path(__file__).resolve().parent.parent / "migrations"
+        with psycopg.connect(owner_url, autocommit=False) as conn:
+            assert migrate.run(conn, migrations_dir) > 0
+            _copy_app_api_privileges(conn, LIMITED)
+            _install_temporary_non_deployed_policies(conn, LIMITED)
+            conn.commit()
 
-    limited_db = Database(DatabaseSettings.from_env({"DATABASE_URL": limited_url, "DB_POOL_MAX_SIZE": "6"}))
-    try:
+        limited_db = Database(DatabaseSettings.from_env({"DATABASE_URL": limited_url, "DATABASE_POOL_MAX_SIZE": "6"}))
         yield SignupEnv(owner_url=owner_url, limited_url=limited_url, limited_db=limited_db)
     finally:
-        limited_db.close()
-        with psycopg.connect(server_url, autocommit=True) as admin:
-            admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(DATABASE)))
-            admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(LIMITED)))
+        if limited_db is not None:
+            limited_db.close()
+        if created_db or created_limited or created_migrator:
+            with psycopg.connect(server_url, autocommit=True) as admin:
+                if created_db:
+                    admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(DATABASE)))
+                if created_limited:
+                    admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(LIMITED)))
+                if created_migrator:
+                    admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(MIGRATOR)))
 
 
 def _count_rows_for_prefix(owner_url: str, slug_prefix: str) -> dict[str, int]:
