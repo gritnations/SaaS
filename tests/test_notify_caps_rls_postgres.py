@@ -71,6 +71,7 @@ class _SimulatedMailer:
 
 
 def _url(base: str, user: str, password: str, dbname: str) -> str:
+    """Build a PostgreSQL connection string for ``user`` and ``dbname`` from ``base``."""
     return make_conninfo(base, user=user, password=password, dbname=dbname)
 
 
@@ -307,6 +308,11 @@ def test_global_email_caps_read_and_ratified_admin_write_exception(notify_env: N
 
 def test_notifications_usage_and_logs_for_both_tenants_under_nobypassrls(notify_env: NotifyEnv) -> None:
     """Both tenants' notifications, usage counts, cap warnings, and log writes succeed and stay isolated."""
+    with psycopg.connect(notify_env.owner_url) as conn:
+        conn.execute("DELETE FROM email_log WHERE business_id IN (%s, %s)", (notify_env.biz_a, notify_env.biz_b))
+        conn.execute("DELETE FROM email_usage WHERE business_id IN (%s, %s)", (notify_env.biz_a, notify_env.biz_b))
+    CapService(notify_env.limited_db).set_limit("free", 2)
+
     mailer = _SimulatedMailer()
     notifier = Notifier(notify_env.limited_db, mailer, "https://book.example.com")
 
@@ -387,7 +393,15 @@ def test_cross_tenant_and_unset_context_fail_closed(notify_env: NotifyEnv) -> No
                 (notify_env.biz_b,),
             )
 
-    # count_sent works under NOBYPASSRLS for Tenant B and increments only Tenant B.
+    # Independently initialize Tenant B's cap and usage, then verify count_sent under NOBYPASSRLS.
+    CapService(notify_env.limited_db).set_limit("free", 2)
+    with psycopg.connect(notify_env.owner_url) as conn:
+        conn.execute("DELETE FROM email_usage WHERE business_id = %s", (notify_env.biz_b,))
+        conn.execute(
+            "INSERT INTO email_usage (business_id, month, sent, warned_near, warned_reached) "
+            "VALUES (%s, date_trunc('month', now() AT TIME ZONE 'UTC')::date, 1, false, false)",
+            (notify_env.biz_b,),
+        )
     due = count_sent(notify_env.limited_db, notify_env.biz_b)
     assert [w for w, _, _ in due] == ["near", "reached"]
     with notify_env.limited_db.connection() as conn:
