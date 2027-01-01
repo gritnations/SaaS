@@ -39,7 +39,7 @@ from booking.service import (
 )
 from contracts import STRICT, AwareDatetime, BookingStatus, PaymentStatus, Reference, from_row
 from payments.base import BookingRefunds
-from postgres import Database
+from postgres import Database, set_business
 
 
 class TooLateError(BookingError):
@@ -152,6 +152,10 @@ class ManageService:
         Raises:
             NotFoundError: If the business, reference or code does not match.
         """
+        found = connection.execute("SELECT app_private.business_id_for_slug(%s)", (slug,)).fetchone()
+        if found is None or found[0] is None:
+            raise NotFoundError("Booking not found.")
+        set_business(connection, str(found[0]))
         row = connection.execute(
             _LOOKUP + (" FOR UPDATE OF b" if lock else ""), (slug, reference.strip().upper())
         ).fetchone()
@@ -234,12 +238,13 @@ class ManageService:
                 )
             connection.execute(
                 "UPDATE bookings SET status = 'cancelled', cancelled_at = now(), cancelled_by = 'customer', "
-                "payment_status = CASE WHEN %s THEN 'refunded' ELSE payment_status END WHERE id = %s",
-                (paid, loaded.booking_id),
+                "payment_status = CASE WHEN %s THEN 'refunded' ELSE payment_status END "
+                "WHERE id = %s AND business_id = %s",
+                (paid, loaded.booking_id, loaded.managed.business.id),
             )
             after = self._load(connection, slug, reference, token, lock=False).managed
         if self._notifier is not None:
-            self._notifier.booking_event("cancelled", loaded.booking_id, None)
+            self._notifier.booking_event("cancelled", loaded.booking_id, None, business_id=loaded.managed.business.id)
         return after
 
     def move(self, slug: str, reference: str, token: str, day: date, start: str) -> ManagedBooking:
@@ -284,13 +289,13 @@ class ManageService:
                 connection.execute(
                     "UPDATE bookings SET starts_at = %s, ends_at = %s, blocked_until = %s, "
                     "move_count = move_count + 1, moved_at = now(), reminder_attempts = 0, reminder_early_attempts = 0 "
-                    "WHERE id = %s",
-                    (slot.starts_at, slot.ends_at, slot.ends_at + gap, loaded.booking_id),
+                    "WHERE id = %s AND business_id = %s",
+                    (slot.starts_at, slot.ends_at, slot.ends_at + gap, loaded.booking_id, current.business.id),
                 )
                 after = self._load(connection, slug, reference, token, lock=False).managed
         except (errors.ExclusionViolation, errors.DeadlockDetected):
             # See BookingService.create_booking: a deadlock between overlapping requests means the time is taken.
             raise SlotTakenError("That time has just been booked.") from None
         if self._notifier is not None:
-            self._notifier.booking_event("moved", loaded.booking_id, token)
+            self._notifier.booking_event("moved", loaded.booking_id, token, business_id=loaded.managed.business.id)
         return after
