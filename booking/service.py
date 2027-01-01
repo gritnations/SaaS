@@ -84,7 +84,7 @@ from contracts import (
 )
 from mail import Message
 from payments.base import AccountPayments, CheckoutOrder, ProviderUnavailableError
-from postgres import Database
+from postgres import Database, set_business
 
 LOGGER = logging.getLogger(__name__)
 
@@ -318,22 +318,26 @@ class Confirmation(BaseModel):
 class BookingNotifier(Protocol):
     """What the booking services need to announce a change. It must never raise."""
 
-    def booking_event(self, kind: EventKind, booking_id: str, manage_token: str | None) -> None:
+    def booking_event(
+        self, kind: EventKind, booking_id: str, manage_token: str | None, business_id: str | None = None
+    ) -> None:
         """Send the emails for one booking event and record the attempts.
 
         Args:
             kind: ``confirmed``, ``cancelled`` or ``moved``.
             booking_id: The booking's internal identifier.
             manage_token: The manage code when the caller holds it, so a link can be included.
+            business_id: The business, when already known by the caller.
         """
         ...
 
-    def payment_link(self, booking_id: str, checkout_url: str) -> None:
+    def payment_link(self, booking_id: str, checkout_url: str, business_id: str | None = None) -> None:
         """Email the customer the link to pay for a booking the business added, and record the attempt.
 
         Args:
             booking_id: The booking's internal identifier.
             checkout_url: The checkout link. It is not stored, so it can only be sent now.
+            business_id: The business, when already known by the caller.
         """
         ...
 
@@ -566,12 +570,17 @@ class BookingService:
         Raises:
             NotFoundError: If no business has that slug.
         """
+        found = connection.execute("SELECT app_private.business_id_for_slug(%s)", (slug,)).fetchone()
+        if found is None or found[0] is None:
+            raise NotFoundError("Business not found.")
+        business_id = str(found[0])
+        set_business(connection, business_id)
         row = connection.execute(
             "SELECT id::text, slug, name, time_zone, currency, break_minutes, notice_minutes, window_days, "
             "payment_account_id, payments_enabled, plan, trial_ends_at, pay_online, pay_at_venue, "
             "public_address, public_phone, public_email "
-            "FROM businesses WHERE slug = %s",
-            (slug,),
+            "FROM businesses WHERE id = %s AND slug = %s",
+            (business_id, slug),
         ).fetchone()
         if row is None:
             raise NotFoundError("Business not found.")
@@ -967,14 +976,14 @@ class BookingService:
         booking_id, hold_expires_at = str(row[0]), row[1]
         if not paid:
             if self._notifier is not None:
-                self._notifier.booking_event("confirmed", booking_id, token)
+                self._notifier.booking_event("confirmed", booking_id, token, business_id=business.id)
             status: PaymentStatus = "at_venue" if method == "venue" else "not_required"
             return Confirmation(
                 reference=reference, service=service, slot=slot, manage_token=token, payment_status=status
             )
         checkout_url = self._start_checkout(business, service, reference, request.email, booking_id, hold_expires_at)
         if link and self._notifier is not None:
-            self._notifier.payment_link(booking_id, checkout_url)
+            self._notifier.payment_link(booking_id, checkout_url, business_id=business.id)
         return Confirmation(
             reference=reference,
             service=service,
@@ -984,20 +993,22 @@ class BookingService:
             payment_status="awaiting",
         )
 
-    def _release(self, booking_id: str) -> None:
+    def _release(self, business_id: str, booking_id: str) -> None:
         """Release a hold whose checkout could not be created, so its time is free again at once.
 
         It is also marked as released, so a payment link hold gets no release email: the person who sent it saw the
         error.
 
         Args:
+            business_id: The business's internal identifier.
             booking_id: The hold's internal identifier.
         """
         with self._database.connection() as connection:
+            set_business(connection, business_id)
             connection.execute(
                 "UPDATE bookings SET status = 'expired', link_released_at = now() "
-                "WHERE id = %s AND status = 'pending_payment'",
-                (booking_id,),
+                "WHERE id = %s AND business_id = %s AND status = 'pending_payment'",
+                (booking_id, business_id),
             )
 
     def payment_options(self, business: Business) -> list[str]:
@@ -1109,7 +1120,7 @@ class BookingService:
             PaymentUnavailableError: If the checkout could not be created. The hold is released.
         """
         if self._payments is None or self._links is None or business.payment_account_id is None:
-            self._release(booking_id)
+            self._release(business.id, booking_id)
             raise PaymentUnavailableError("Online payment is not available for this business yet.")
         back = self._links.booking(business.slug)
         order = CheckoutOrder(
@@ -1126,9 +1137,13 @@ class BookingService:
         try:
             checkout = self._payments.start_checkout(order)
         except ProviderUnavailableError:
-            self._release(booking_id)
+            self._release(business.id, booking_id)
             raise PaymentUnavailableError("Online payment is unavailable right now. Please try again.") from None
         with self._database.connection() as connection:
-            connection.execute("UPDATE bookings SET checkout_id = %s WHERE id = %s", (checkout.checkout_id, booking_id))
+            set_business(connection, business.id)
+            connection.execute(
+                "UPDATE bookings SET checkout_id = %s WHERE id = %s AND business_id = %s",
+                (checkout.checkout_id, booking_id, business.id),
+            )
         LOGGER.info("checkout started reference=%s", reference)
         return checkout.checkout_url

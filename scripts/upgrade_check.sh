@@ -76,7 +76,7 @@ result=0
 UPGRADE_TEST_SERVER_URL="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:$port/postgres?sslmode=require" \
   "$python" -m pytest -q -rs --tb=short --junitxml="$report" tests/test_upgrade_isolation_postgres.py \
   tests/test_refund_storage_postgres.py tests/test_signup_concurrency_rls_postgres.py \
-  tests/test_notify_caps_rls_postgres.py ||
+  tests/test_notify_caps_rls_postgres.py tests/test_public_booking_look_rls_postgres.py ||
   result=$?
 
 record="$work/record.md"

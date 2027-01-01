@@ -185,7 +185,9 @@ class RecordingNotifier:
 
     events: list[tuple[str, str, str | None]] = field(default_factory=list)
 
-    def booking_event(self, kind: str, booking_id: str, manage_token: str | None) -> None:
+    def booking_event(
+        self, kind: str, booking_id: str, manage_token: str | None, business_id: str | None = None
+    ) -> None:
         """Record the event.
 
         Args:
@@ -195,7 +197,7 @@ class RecordingNotifier:
         """
         self.events.append((kind, booking_id, manage_token))
 
-    def payment_link(self, booking_id: str, checkout_url: str) -> None:
+    def payment_link(self, booking_id: str, checkout_url: str, business_id: str | None = None) -> None:
         """Record a payment link email, with the link in the code's place.
 
         Args:
