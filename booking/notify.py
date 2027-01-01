@@ -64,7 +64,7 @@ from contracts import (
     TrialPlan,
 )
 from mail import MAX_SENDER_NAME, Attachment, Mailer, MailError, Message, has_controls
-from postgres import Database, DatabaseUnavailableError
+from postgres import Database, DatabaseUnavailableError, set_business
 
 LOGGER = logging.getLogger(__name__)
 
@@ -1124,18 +1124,23 @@ class Notifier:
         self._links = as_links(site_url)
         self._sender_domain = sender_domain
 
-    def _context(self, kind: EventKind, booking_id: str, token: str | None) -> tuple[str, Context] | None:
+    def _context(
+        self, kind: EventKind, booking_id: str, token: str | None, business_id: str | None = None
+    ) -> tuple[str, Context] | None:
         """Load what the messages need.
 
         Args:
             kind: The event kind.
             booking_id: The booking.
             token: The manage code, if held.
+            business_id: The business, when already known by the caller.
 
         Returns:
             ``(business_id, context)``, or ``None`` if the booking is gone.
         """
         with self._database.connection() as connection:
+            if business_id is not None:
+                set_business(connection, business_id)
             row: Any = connection.execute(_CONTEXT_QUERY, (booking_id,)).fetchone()
         if row is None:
             return None
@@ -1188,6 +1193,7 @@ class Notifier:
         """
         try:
             with self._database.connection() as connection:
+                set_business(connection, business_id)
                 connection.execute(
                     "INSERT INTO email_log (business_id, booking_id, kind, recipient_role, status, provider_id, error) "
                     "VALUES (%s, %s, %s, %s, %s, %s, %s)",
@@ -1211,6 +1217,7 @@ class Notifier:
             if not due:
                 return
             with self._database.connection() as connection:
+                set_business(connection, business_id)
                 row: Any = connection.execute(
                     "SELECT name, COALESCE(account_email, contact_email) FROM businesses WHERE id = %s",
                     (business_id,),
@@ -1230,18 +1237,21 @@ class Notifier:
                 continue
             self.owner_notice(business_id, "email_cap_warning" if warning == "near" else "email_cap_reached", message)
 
-    def booking_event(self, kind: EventKind, booking_id: str, manage_token: str | None) -> None:
+    def booking_event(
+        self, kind: EventKind, booking_id: str, manage_token: str | None, business_id: str | None = None
+    ) -> None:
         """Send the emails for one booking event and record the attempts. Never raises.
 
         Args:
             kind: ``confirmed``, ``cancelled`` or ``moved``.
             booking_id: The booking.
             manage_token: The manage code, if the caller holds it.
+            business_id: The business, when already known by the caller.
         """
         if kind not in KINDS:
             return
         try:
-            loaded = self._context(kind, booking_id, manage_token)
+            loaded = self._context(kind, booking_id, manage_token, business_id=business_id)
         except (DatabaseUnavailableError, Exception) as exc:  # noqa: BLE001
             LOGGER.warning("email context unavailable (%s)", type(exc).__name__)
             return
@@ -1302,15 +1312,16 @@ class Notifier:
         self._record(business_id, booking_id, kind, role, "sent", provider_id, "")
         return "sent"
 
-    def payment_link(self, booking_id: str, checkout_url: str) -> None:
+    def payment_link(self, booking_id: str, checkout_url: str, business_id: str | None = None) -> None:
         """Email the customer the link to pay for a booking the business added, and record the attempt. Never raises.
 
         Args:
             booking_id: The booking.
             checkout_url: The checkout link. It is not stored, so it can only be sent now.
+            business_id: The business, when already known by the caller.
         """
         try:
-            loaded = self._context("confirmed", booking_id, None)
+            loaded = self._context("confirmed", booking_id, None, business_id=business_id)
             if loaded is None:
                 return
             business_id, context = loaded
@@ -1320,17 +1331,18 @@ class Notifier:
             return
         self._deliver(business_id, booking_id, "payment_link", "customer", message)
 
-    def hold_released(self, booking_id: str) -> ReminderOutcome:
+    def hold_released(self, booking_id: str, business_id: str | None = None) -> ReminderOutcome:
         """Tell the customer and the business that an unpaid payment link's hold was released. Never raises.
 
         Args:
             booking_id: The booking.
+            business_id: The business, when already known by the caller.
 
         Returns:
             The customer email's outcome: ``sent``, ``skipped`` or ``failed``; or ``dropped`` when the booking is gone.
         """
         try:
-            loaded = self._context("cancelled", booking_id, None)
+            loaded = self._context("cancelled", booking_id, None, business_id=business_id)
             if loaded is None:
                 return "dropped"
             business_id, context = loaded
@@ -1345,15 +1357,16 @@ class Notifier:
                 outcome = result
         return outcome
 
-    def late_payment(self, booking_id: str, refunded: bool) -> None:
+    def late_payment(self, booking_id: str, refunded: bool, business_id: str | None = None) -> None:
         """Tell both sides about a payment that arrived after its time was taken, and record the attempts. Never raises.
 
         Args:
             booking_id: The booking.
             refunded: Whether the payment was refunded automatically. When it was not, only the business is told.
+            business_id: The business, when already known by the caller.
         """
         try:
-            loaded = self._context("cancelled", booking_id, None)
+            loaded = self._context("cancelled", booking_id, None, business_id=business_id)
             if loaded is None:
                 return
             business_id, context = loaded
@@ -1364,12 +1377,15 @@ class Notifier:
         for role, message in messages:
             self._deliver(business_id, booking_id, "late_payment", role, message)
 
-    def reminder(self, booking_id: str, kind: ReminderKind = "reminder") -> ReminderOutcome:
+    def reminder(
+        self, booking_id: str, kind: ReminderKind = "reminder", business_id: str | None = None
+    ) -> ReminderOutcome:
         """Send one booking's reminder to its customer and record the attempt. Never raises.
 
         Args:
             booking_id: The booking.
             kind: Which reminder this is, for the email log.
+            business_id: The business, when already known by the caller.
 
         Returns:
             ``sent``; ``skipped`` when email is not configured; ``failed`` when the booking could not be read, its
@@ -1377,7 +1393,7 @@ class Notifier:
             try again (the stored details may be corrected meanwhile); or ``dropped`` when the booking is gone.
         """
         try:
-            loaded = self._context("confirmed", booking_id, None)
+            loaded = self._context("confirmed", booking_id, None, business_id=business_id)
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("reminder context unavailable (%s)", type(exc).__name__)
             return "failed"
@@ -1425,6 +1441,7 @@ class Notifier:
             The message, or ``None`` when the business is gone.
         """
         with self._database.connection() as connection:
+            set_business(connection, business_id)
             row: Any = connection.execute(
                 "SELECT z.name, z.slug, z.time_zone, z.contact_email, z.meeting_link, z.currency, "
                 "(SELECT s.name FROM services s WHERE s.business_id = z.id AND s.active ORDER BY s.sort_order, s.name LIMIT 1) "
@@ -1498,6 +1515,7 @@ class Notifier:
         kind = "payments_started" if ready else "payments_stopped"
         try:
             with self._database.connection() as connection:
+                set_business(connection, business_id)
                 row: Any = connection.execute(
                     "SELECT name, COALESCE(account_email, contact_email), pay_online, pay_at_venue "
                     "FROM businesses WHERE id = %s",
