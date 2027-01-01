@@ -56,10 +56,12 @@ class SignupEnv:
 
 
 def _url(base: str, user: str, password: str, dbname: str) -> str:
+    """Build connection information for a specific test role and database."""
     return make_conninfo(base, user=user, password=password, dbname=dbname)
 
 
 def _new(name: str, region: str = "uk") -> NewBusiness:
+    """Build a sign-up request with sample owner and business details."""
     return NewBusiness(
         name=name,
         business_type="barbershop",
@@ -193,6 +195,7 @@ class _SynchronizedDatabase:
     """Thin proxy over ``Database`` that synchronizes threads on a target SQL substring."""
 
     def __init__(self, inner: Database, match_sql: str, barrier: threading.Barrier, max_waits: int = 2) -> None:
+        """Configure the wrapped database and the limited synchronization points."""
         self._inner = inner
         self._match_sql = match_sql
         self._barrier = barrier
@@ -201,10 +204,12 @@ class _SynchronizedDatabase:
 
     @contextmanager
     def connection(self) -> Iterator[Any]:
+        """Yield a connection that synchronizes matching statements."""
         with self._inner.connection() as conn:
             yield _SynchronizedConnection(conn, self)
 
     def should_wait(self, query: Any) -> bool:
+        """Reserve a barrier wait for a matching query while waits remain."""
         if not isinstance(query, str) or self._match_sql not in query:
             return False
         with self._lock:
@@ -215,11 +220,15 @@ class _SynchronizedDatabase:
 
 
 class _SynchronizedConnection:
+    """Connection proxy that waits at the configured SQL statements."""
+
     def __init__(self, inner: Any, parent: _SynchronizedDatabase) -> None:
+        """Store the wrapped connection and synchronization settings."""
         self._inner = inner
         self._parent = parent
 
     def execute(self, query: Any, params: Any = None) -> Any:
+        """Synchronize when requested, then execute the statement."""
         if self._parent.should_wait(query):
             self._parent._barrier.wait(timeout=10)
         return self._inner.execute(query, params)
@@ -229,23 +238,29 @@ class _InjectedFailureDatabase:
     """Thin proxy over ``Database`` that raises a deterministic error on a matching SQL statement."""
 
     def __init__(self, inner: Database, match_sql: str, exc_factory: Any) -> None:
+        """Configure the wrapped database and the failure to inject."""
         self._inner = inner
         self._match_sql = match_sql
         self._exc_factory = exc_factory
 
     @contextmanager
     def connection(self) -> Iterator[Any]:
+        """Yield a connection that injects failures into matching statements."""
         with self._inner.connection() as conn:
             yield _InjectedFailureConnection(conn, self._match_sql, self._exc_factory)
 
 
 class _InjectedFailureConnection:
+    """Connection proxy that raises an error for matching SQL statements."""
+
     def __init__(self, inner: Any, match_sql: str, exc_factory: Any) -> None:
+        """Store the wrapped connection and failure injection settings."""
         self._inner = inner
         self._match_sql = match_sql
         self._exc_factory = exc_factory
 
     def execute(self, query: Any, params: Any = None) -> Any:
+        """Raise the configured error on a match or execute the statement."""
         if isinstance(query, str) and self._match_sql in query:
             raise self._exc_factory()
         return self._inner.execute(query, params)
@@ -356,6 +371,7 @@ def test_concurrent_same_account_signup_no_orphan_business(signup_env: SignupEnv
     account = str(uuid.uuid4())
 
     def attempt(suffix: str) -> tuple[str, Any]:
+        """Return the result or conflict from one concurrent sign-up attempt."""
         try:
             return ("ok", owners.create_business(account, _new(f"Same {tag} {suffix}")))
         except ConflictError as exc:
@@ -410,11 +426,16 @@ def test_slug_search_and_retry_exhaustion_fail_explicitly(
     prefix2 = slugify(name2)
 
     class _FakeDiag:
+        """Expose the slug constraint name through a fake diagnostic object."""
+
         constraint_name = owner_module._SLUG_CONSTRAINT
 
     class _FakeSlugCollision(errors.UniqueViolation):
+        """Represent a unique violation caused by a slug collision."""
+
         @property
         def diag(self) -> Any:
+            """Return the diagnostic identifying the slug constraint."""
             return _FakeDiag()
 
     failing_db = _InjectedFailureDatabase(signup_env.limited_db, "INSERT INTO businesses", _FakeSlugCollision)
