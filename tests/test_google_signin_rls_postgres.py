@@ -15,9 +15,10 @@ from __future__ import annotations
 import os
 import secrets
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import psycopg
 import pytest
@@ -25,7 +26,8 @@ from cryptography.fernet import Fernet, MultiFernet
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from booking.google import GoogleConnectionService, GoogleSetup
+from booking.google import GoogleConnectionService, GoogleGrant, GoogleSetup
+from booking.owner import ConflictError
 from postgres import Database, DatabaseSettings
 from scripts import migrate
 
@@ -55,11 +57,28 @@ class GoogleEnv:
 
 
 class _StubOAuth:
-    """Minimal Google OAuth stub for testing sign-in start without network calls."""
+    """Minimal Google OAuth stub supporting start, finish, and deterministic revoke hooks."""
+
+    def __init__(self, email: str = "Alice@Example.com", on_revoke: Callable[[str], None] | None = None) -> None:
+        """Configure the email returned on exchange and an optional hook during revoke."""
+        self.email = email
+        self.revoked: list[str] = []
+        self._on_revoke = on_revoke
 
     def authorisation_page(self, return_to: str, state: str, challenge: str) -> str:
-        """Return a deterministic consent URL."""
+        """Return a deterministic consent URL carrying ``state``."""
         return f"https://accounts.example.com/auth?state={state}"
+
+    def exchange(self, code: str, verifier: str, return_to: str) -> GoogleGrant:
+        """Return a deterministic calendar-enabled grant."""
+        return GoogleGrant(email=self.email, refresh_token=f"refresh-{code}", calendar=True)
+
+    def revoke(self, refresh_token: str) -> bool:
+        """Run optional race hook and record the revoked token."""
+        if self._on_revoke is not None:
+            self._on_revoke(refresh_token)
+        self.revoked.append(refresh_token)
+        return True
 
 
 def _url(base: str, user: str, password: str, dbname: str) -> str:
@@ -218,11 +237,18 @@ def google_env() -> Iterator[GoogleEnv]:
                     admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(MIGRATOR)))
 
 
-def _make_service(db: Database) -> GoogleConnectionService:
+def _make_service(db: Database, oauth: _StubOAuth | None = None) -> GoogleConnectionService:
     """Build a ``GoogleConnectionService`` with a stubbed OAuth client and ephemeral token cipher."""
     cipher = MultiFernet([Fernet(Fernet.generate_key())])
-    setup = GoogleSetup(oauth=_StubOAuth(), cipher=cipher)  # type: ignore[arg-type]
+    setup = GoogleSetup(oauth=oauth or _StubOAuth(), cipher=cipher)
     return GoogleConnectionService(db, setup, "https://app.example.com/google/return")
+
+
+def _connect(svc: GoogleConnectionService, user_id: str, slug: str, code: str) -> None:
+    """Run start() + finish() through ``svc`` using the stubbed OAuth state."""
+    url = svc.start(user_id, slug)
+    state = parse_qs(urlparse(url).query)["state"][0]
+    svc.finish(user_id, slug, code, state)
 
 
 @pytest.mark.parametrize("use_bypass", [False, True])
@@ -283,3 +309,42 @@ def test_start_cleanup_is_scoped_to_authorised_business(google_env: GoogleEnv, u
         }
     assert expired_a not in a_hashes and len(a_hashes) == 1
     assert b_hashes == {expired_b, active_b}
+
+
+def test_unique_google_account_and_disconnect_revoke_order_under_nobypassrls(google_env: GoogleEnv) -> None:
+    """Under NOBYPASSRLS, one Google account binds to one business and disconnect revokes before releasing it."""
+    with psycopg.connect(google_env.owner_url) as conn:
+        conn.execute(
+            "DELETE FROM google_connections WHERE business_id IN (%s, %s)", (google_env.biz_a, google_env.biz_b)
+        )
+
+    oauth_a = _StubOAuth(email="Alice@Example.com")
+    oauth_b = _StubOAuth(email="alice@example.com")
+    svc_a = _make_service(google_env.limited_db, oauth_a)
+    svc_b = _make_service(google_env.limited_db, oauth_b)
+
+    # 1. Tenant A connects; Tenant B with different casing is refused and Tenant A is not revoked.
+    _connect(svc_a, google_env.user_a, google_env.slug_a, "code-a1")
+    with pytest.raises(ConflictError):
+        _connect(svc_b, google_env.user_b, google_env.slug_b, "code-b1")
+    assert oauth_a.revoked == [] and oauth_b.revoked == []
+
+    # 2. Deterministic disconnect-vs-reconnect race: while Tenant A's /revoke is in flight,
+    #    Tenant B still cannot claim the account because the unique row has not been deleted yet.
+    race_refused: list[bool] = []
+
+    def try_reconnect_during_revoke(_token: str) -> None:
+        """Attempt to claim the Google account from Tenant B while Tenant A's revoke is in flight."""
+        try:
+            _connect(svc_b, google_env.user_b, google_env.slug_b, "code-b-race")
+        except ConflictError:
+            race_refused.append(True)
+
+    oauth_a._on_revoke = try_reconnect_during_revoke
+    svc_a.disconnect(google_env.user_a, google_env.slug_a)
+    assert race_refused == [True]
+    assert oauth_a.revoked == ["refresh-code-a1"]
+
+    # 3. After disconnect finishes, Tenant B can connect the released account cleanly.
+    _connect(svc_b, google_env.user_b, google_env.slug_b, "code-b2")
+    assert svc_b.connection(google_env.user_b, google_env.slug_b).connected is True

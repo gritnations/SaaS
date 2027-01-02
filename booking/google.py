@@ -31,9 +31,10 @@ from typing import Any, Literal, Protocol
 import jwt
 import psycopg
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from psycopg import errors
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from booking.owner import InvalidChangeError, OwnerService
+from booking.owner import ConflictError, InvalidChangeError, OwnerService
 from contracts import STRICT
 from postgres import Database, DatabaseUnavailableError
 
@@ -349,6 +350,9 @@ def _challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).decode("ascii").rstrip("=")
 
 
+_ACCOUNT_EMAIL_UNIQUE = "google_connections_account_email_key"
+
+
 class GoogleConnectionService:
     """Google connections backed by PostgreSQL."""
 
@@ -483,7 +487,6 @@ class GoogleConnectionService:
         except GoogleRefusedError:
             raise InvalidChangeError(f"Google didn't accept that sign-in. {SIGN_IN_AGAIN}") from None
         if not grant.calendar:
-            self._revoke_if_unused(grant.email, grant.refresh_token)
             raise InvalidChangeError(f"Google needs your permission to add calendar events. {SIGN_IN_AGAIN}")
         encrypted = setup.cipher.encrypt(grant.refresh_token.encode("utf-8")).decode("ascii")
         try:
@@ -504,22 +507,20 @@ class GoogleConnectionService:
                     (business.id, grant.email, encrypted, account),
                 )
                 view = self._view(connection, business.id)
-        except Exception:
-            # Google has already given permission and it is not going to be stored, so give it back. Without the
-            # database it cannot be known whether another business uses the account, so it is then left alone.
-            try:
-                self._revoke_if_unused(grant.email, grant.refresh_token)
-            except DatabaseUnavailableError:
-                LOGGER.warning("a google grant that was not saved could not be revoked")
+        except errors.UniqueViolation as exc:
+            if exc.diag.constraint_name == _ACCOUNT_EMAIL_UNIQUE:
+                raise ConflictError("That Google account is already connected to another business.") from None
             raise
         if before is not None and before[0].lower() != grant.email.lower():
-            self._revoke_stored(before[0], before[1])
+            self._revoke_stored(before[1])
         return view
 
     def disconnect(self, account: str, slug: str) -> GoogleConnection:
-        """Forget a business's connection and end the grant at Google where that is safe.
+        """Forget a business's connection and end the grant at Google before releasing the account.
 
-        The connection is removed here even if Google cannot be reached.
+        Revoking before deleting the row ensures ``google_connections_account_email_key`` prevents another business
+        from connecting the same Google account while the remote revocation is in flight. The connection is removed
+        locally even if Google cannot be reached.
 
         Args:
             account: The verified account identifier.
@@ -534,22 +535,22 @@ class GoogleConnectionService:
         """
         with self._database.connection() as connection:
             business = OwnerService._member_business(connection, account, slug)
-            removed: Any = connection.execute(
-                "DELETE FROM google_connections WHERE business_id = %s "
-                "RETURNING account_email, refresh_token_encrypted",
+            existing: Any = connection.execute(
+                "SELECT refresh_token_encrypted FROM google_connections WHERE business_id = %s",
                 (business.id,),
             ).fetchone()
+        if existing is not None:
+            self._revoke_stored(existing[0])
+        with self._database.connection() as connection:
+            business = OwnerService._member_business(connection, account, slug)
+            connection.execute("DELETE FROM google_connections WHERE business_id = %s", (business.id,))
             connection.execute("DELETE FROM google_sign_ins WHERE business_id = %s", (business.id,))
-            view = self._view(connection, business.id)
-        if removed is not None:
-            self._revoke_stored(removed[0], removed[1])
-        return view
+            return self._view(connection, business.id)
 
-    def _revoke_stored(self, email: str, encrypted: str) -> None:
-        """End the grant behind a stored token, where that is safe. Never raises for Google's sake.
+    def _revoke_stored(self, encrypted: str) -> None:
+        """End the grant behind a stored token. Never raises for Google's sake.
 
         Args:
-            email: The Google account.
             encrypted: The stored token.
         """
         if self._setup is None:
@@ -559,20 +560,5 @@ class GoogleConnectionService:
         except InvalidToken:
             LOGGER.warning("a stored google connection could not be read; it was not revoked at google")
             return
-        self._revoke_if_unused(email, refresh_token)
-
-    def _revoke_if_unused(self, email: str, refresh_token: str) -> None:
-        """Revoke at Google unless a business is still connected with the same Google account.
-
-        Args:
-            email: The Google account.
-            refresh_token: A credential of the grant.
-        """
-        if self._setup is None:
-            return
-        with self._database.connection() as connection:
-            used = connection.execute(
-                "SELECT 1 FROM google_connections WHERE lower(account_email) = lower(%s) LIMIT 1", (email,)
-            ).fetchone()
-        if used is None and not self._setup.oauth.revoke(refresh_token):
+        if not self._setup.oauth.revoke(refresh_token):
             LOGGER.warning("google did not accept a revocation")
