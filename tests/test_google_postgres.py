@@ -78,7 +78,12 @@ class StandIn:
         self.exchanged.append((code, verifier, redirect_uri))
         if self.fail_with is not None:
             raise self.fail_with
-        return GoogleGrant(refresh_token=f"refresh-{code}", email=self.email, calendar=self.calendar)
+        return GoogleGrant(
+            refresh_token=f"refresh-{code}",
+            email=self.email,
+            calendar=self.calendar,
+            sub=f"sub-{self.email.strip().lower()}",
+        )
 
     def revoke(self, refresh_token: str) -> bool:
         """Record the revocation.

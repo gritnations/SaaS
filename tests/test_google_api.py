@@ -266,6 +266,7 @@ def answer(scope: str = f"openid {CALENDAR_SCOPE}", **claims: Any) -> bytes:
     identity = {
         "iss": "https://accounts.google.com",
         "aud": "client-id",
+        "sub": "google-sub-owner",
         "email": "owner@example.com",
         "email_verified": True,
         **claims,

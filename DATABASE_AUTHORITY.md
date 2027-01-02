@@ -19,7 +19,7 @@ Three kinds of fact are kept apart:
 | Role                    | Who uses it                                                                            | Read                                                             | Write                                                              | Execute                                                                                                            | Inherited access and switching                                                                                                                                                                                                        | Row security                            |
 | ----------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
 | The database owner      | `scripts/migrate.py`, and people administering the database                            | every table                                                      | every table; changes the schema                                    | every function it owns                                                                                             | owns every object the migrations create, except the refund operations, which `refund_ops` owns (0041); may switch to `app_api` but does not inherit it (0014); may grant `refund_ops` and `app_refunds` but not switch to them (0041) | bypasses, as the owner                  |
-| `app_api`               | the API, through `DATABASE_URL`                                                        | the tables below                                                 | the tables below                                                   | five lookups (0039, 0040) and five refund operations (0041), listed below; may use the schema `app_private` (0038) | member of no role; does not inherit (0037)                                                                                                                                                                                            | bypasses, until the last part of step 2 |
+| `app_api`               | the API, through `DATABASE_URL`                                                        | the tables below                                                 | the tables below                                                   | five lookups (0039, 0040), five refund operations (0041) and `claim_google_account` (0042), listed below; may use the schema `app_private` (0038) | member of no role; does not inherit (0037)                                                                                                                                                                                            | bypasses, until the last part of step 2 |
 | `refund_ops`            | nobody signs in as it; it owns the refund operations (0041), which run with its rights | the refund tables; listed columns of `bookings` and `businesses` | the refund tables, except the gate; `payment_status` on `bookings` | what it owns; `business_id_for_recorded_payment`                                                                   | member of no role; does not inherit; nobody can switch to it                                                                                                                                                                          | applies; policies below                 |
 | `app_refunds`           | a later refund worker; no password is set and nothing uses it yet (0041)               | no table                                                         | no table                                                           | the seven refund functions listed below; may use the schema `app_private`                                          | member of no role; does not inherit                                                                                                                                                                                                   | applies; no policies, so no rows        |
 | `PUBLIC`                | every role                                                                             | no table                                                         | no table                                                           | no function in `app_private` (0038, 0040, 0041)                                                                    | none                                                                                                                                                                                                                                  | not applicable                          |
@@ -59,6 +59,10 @@ It may also run five refund operations (0041). Nothing calls them yet; the live 
 | `admit_refund`           | records that a cancelled or late-paid booking is owed a refund; refused at `legacy` |
 | `refund_progress`        | shows one booking's refund, for the named business only                             |
 | `retain_payment_notice`  | keeps a payment notice that cannot be applied; no business is named                 |
+
+It may also run `claim_google_account` (0042), which atomically claims a Google account by its verified `sub`
+identifier for the current transaction's `app.business_id` and enforces the durable revocation boundary against
+overlapping sign-ins without exposing other businesses' rows.
 
 These grants are in the code. Like every grant here, each counts as deployed only once it has been checked on that
 database; see "Deployed state". No other function in `app_private` is granted to `app_api`.
@@ -239,15 +243,15 @@ A person can still join only one business: the unique rule on `business_members.
 
 ### The Google account rule
 
-Today each business links at most one Google account (one row per business), and nothing stops the same Google
-account being linked to several businesses. The intended rule is different: **a Google account can be linked to only
-one business**. "Each business links one Google account" already holds and is not the rule being added.
+Each business links at most one Google account, and **each Google account (identified by its verified OpenID Connect
+`sub` claim) can be linked to at most one business** (0042).
 
-Enforcing the intended rule belongs to the pull request that wires the connection flow. Proposed: a unique index on
-the lower-cased account email. PostgreSQL does not filter a unique index by row security, so it holds across
-businesses without any lookup, and a disconnect then never needs to ask whether another business uses the account.
-Any duplicates already in a database must be checked before the index is added. Until then `google_account_in_use`
-stays ungranted, and if the index makes it unnecessary it is removed rather than granted.
+Migration 0042 enforces this across `google_connections` (`google_connections_account_sub_key`) and
+`google_account_claims` (`account_sub` primary key). Disconnecting or replacing an account reserves `account_sub` with
+`state = 'revoking'` and a unique `operation_id` before Google is called; confirmed revocation transitions the row to
+`state = 'revoked'` with `revoked_at`, forming a durable revocation boundary so an overlapping OAuth exchange must
+reauthorize rather than appear working. `app_private.claim_google_account` performs the claim and boundary check under
+`app.business_id` without broad cross-tenant `SELECT` grants. `google_account_in_use` stays ungranted.
 
 ### The invitation lookup routes; it does not authorise
 

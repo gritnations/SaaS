@@ -77,6 +77,7 @@ class GoogleGrant(BaseModel):
         refresh_token: The long-lived credential.
         email: The Google account's address.
         calendar: Whether permission to manage the account's own events was given.
+        sub: The verified Google OpenID Connect subject identifier.
     """
 
     model_config = STRICT
@@ -84,6 +85,7 @@ class GoogleGrant(BaseModel):
     refresh_token: str = Field(min_length=1, max_length=2048, repr=False)
     email: str = Field(min_length=3, max_length=254)
     calendar: bool
+    sub: str = Field(min_length=1, max_length=255)
 
 
 class _TokenAnswer(BaseModel):
@@ -103,6 +105,7 @@ class _IdentityClaims(BaseModel):
 
     iss: str
     aud: str
+    sub: str = Field(min_length=1, max_length=255)
     email: str
     email_verified: bool
 
@@ -243,12 +246,18 @@ class GoogleClient:
         try:
             answer = _TokenAnswer.model_validate_json(body)
             claims = _IdentityClaims.model_validate(jwt.decode(answer.id_token, options={"verify_signature": False}))
-            if claims.iss not in ISSUERS or claims.aud != self._client_id or not claims.email_verified:
+            if (
+                claims.iss not in ISSUERS
+                or claims.aud != self._client_id
+                or not claims.email_verified
+                or not claims.sub.strip()
+            ):
                 raise GoogleRefusedError("identity not accepted")
             return GoogleGrant(
                 refresh_token=answer.refresh_token,
                 email=claims.email,
                 calendar=CALENDAR_SCOPE in answer.scope.split(),
+                sub=claims.sub.strip(),
             )
         except (ValidationError, jwt.PyJWTError) as exc:
             LOGGER.warning("google answer could not be used (%s)", type(exc).__name__)
@@ -351,7 +360,7 @@ def _challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).decode("ascii").rstrip("=")
 
 
-_ACCOUNT_CONSTRAINTS = {"google_connections_account_email_key", "google_account_claims_pkey"}
+_ACCOUNT_CONSTRAINTS = {"google_connections_account_sub_key", "google_account_claims_pkey"}
 
 
 class GoogleConnectionService:
@@ -478,11 +487,12 @@ class GoogleConnectionService:
             setup, return_to = self._ready()
             row: Any = connection.execute(
                 "DELETE FROM google_sign_ins WHERE state_hash = %s AND business_id = %s AND user_id = %s "
-                "AND expires_at > now() RETURNING code_verifier",
+                "AND expires_at > now() RETURNING code_verifier, created_at",
                 (_hash(state), business.id, account),
             ).fetchone()
         if row is None:
             raise InvalidChangeError(f"That Google sign-in has expired. {SIGN_IN_AGAIN}")
+        sign_in_started_at = row[1]
         try:
             grant = setup.oauth.exchange(code, row[0], return_to)
         except GoogleRefusedError:
@@ -490,8 +500,8 @@ class GoogleConnectionService:
         if not grant.calendar:
             raise InvalidChangeError(f"Google needs your permission to add calendar events. {SIGN_IN_AGAIN}")
         encrypted = setup.cipher.encrypt(grant.refresh_token.encode("utf-8")).decode("ascii")
-        new_email = grant.email.strip().lower()
-        old_email: str | None = None
+        new_sub = grant.sub.strip()
+        old_sub: str | None = None
         old_encrypted: str | None = None
         op_id: str | None = None
         try:
@@ -505,65 +515,54 @@ class GoogleConnectionService:
                 if pending is not None:
                     raise ConflictError("A Google disconnection is already in progress. Please try again.")
                 before: Any = connection.execute(
-                    "SELECT account_email, refresh_token_encrypted FROM google_connections "
+                    "SELECT account_sub, refresh_token_encrypted FROM google_connections "
                     "WHERE business_id = %s FOR UPDATE",
                     (business.id,),
                 ).fetchone()
-                if before is None:
-                    connection.execute(
-                        "INSERT INTO google_account_claims (account_email_lower, business_id, state) "
-                        "VALUES (%s, %s, 'active')",
-                        (new_email, business.id),
-                    )
-                elif before[0].strip().lower() == new_email:
-                    kept = connection.execute(
-                        "INSERT INTO google_account_claims (account_email_lower, business_id, state) "
-                        "VALUES (%s, %s, 'active') ON CONFLICT (account_email_lower) DO UPDATE "
-                        "SET updated_at = now() "
-                        "WHERE google_account_claims.business_id = %s AND google_account_claims.state = 'active' "
-                        "RETURNING 1",
-                        (new_email, business.id, business.id),
-                    ).fetchone()
-                    if kept is None:
-                        raise ConflictError("That Google account is already connected to another business.")
-                else:
-                    old_email = before[0].strip().lower()
+                if before is not None and str(before[0]) != new_sub:
+                    old_sub = str(before[0])
                     old_encrypted = str(before[1])
                     op_id = str(uuid.uuid4())
                     reserved = connection.execute(
                         "INSERT INTO google_account_claims "
-                        "(account_email_lower, business_id, state, operation_id, refresh_token_encrypted) "
-                        "VALUES (%s, %s, 'revoking', %s, %s) ON CONFLICT (account_email_lower) DO UPDATE "
+                        "(account_sub, business_id, state, operation_id, refresh_token_encrypted, revoked_at) "
+                        "VALUES (%s, %s, 'revoking', %s, %s, NULL) ON CONFLICT (account_sub) DO UPDATE "
                         "SET state = 'revoking', operation_id = EXCLUDED.operation_id, "
-                        "refresh_token_encrypted = EXCLUDED.refresh_token_encrypted, updated_at = now() "
+                        "refresh_token_encrypted = EXCLUDED.refresh_token_encrypted, "
+                        "revoked_at = NULL, updated_at = now() "
                         "WHERE google_account_claims.business_id = %s AND google_account_claims.state = 'active' "
                         "RETURNING 1",
-                        (old_email, business.id, op_id, old_encrypted, business.id),
+                        (old_sub, business.id, op_id, old_encrypted, business.id),
                     ).fetchone()
                     if reserved is None:
                         raise ConflictError("A Google disconnection is already in progress. Please try again.")
-                    connection.execute(
-                        "INSERT INTO google_account_claims (account_email_lower, business_id, state) "
-                        "VALUES (%s, %s, 'active')",
-                        (new_email, business.id),
-                    )
+                outcome: Any = connection.execute(
+                    "SELECT app_private.claim_google_account(%s, %s, %s)",
+                    (new_sub, business.id, sign_in_started_at),
+                ).fetchone()
+                verdict = outcome[0] if outcome is not None else None
+                if verdict == "reauthorize":
+                    raise InvalidChangeError(f"That Google sign-in overlapped a disconnection. {SIGN_IN_AGAIN}")
+                if verdict != "claimed":
+                    raise ConflictError("That Google account is already connected to another business.")
                 connection.execute(
                     "INSERT INTO google_connections "
-                    "(business_id, account_email, refresh_token_encrypted, connected_by) "
-                    "VALUES (%s, %s, %s, %s) ON CONFLICT (business_id) DO UPDATE SET "
+                    "(business_id, account_email, account_sub, refresh_token_encrypted, connected_by) "
+                    "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (business_id) DO UPDATE SET "
                     "account_email = EXCLUDED.account_email, "
+                    "account_sub = EXCLUDED.account_sub, "
                     "refresh_token_encrypted = EXCLUDED.refresh_token_encrypted, "
                     "status = 'working', connected_by = EXCLUDED.connected_by, connected_at = now()",
-                    (business.id, grant.email, encrypted, account),
+                    (business.id, grant.email, new_sub, encrypted, account),
                 )
                 view = self._view(connection, business.id)
         except errors.UniqueViolation as exc:
             if exc.diag.constraint_name in _ACCOUNT_CONSTRAINTS:
                 raise ConflictError("That Google account is already connected to another business.") from None
             raise
-        if op_id is not None and old_email is not None and old_encrypted is not None:
+        if op_id is not None and old_sub is not None and old_encrypted is not None:
             if self._revoke_stored(old_encrypted):
-                self._finalise_revocation(business.id, old_email, op_id)
+                self._finalise_revocation(business.id, old_sub, op_id)
         return view
 
     def disconnect(self, account: str, slug: str) -> GoogleConnection:
@@ -571,7 +570,8 @@ class GoogleConnectionService:
 
         The account is reserved in ``google_account_claims`` with ``state = 'revoking'`` and a unique ``operation_id``
         in the same transaction that removes ``google_connections``. The remote revocation runs outside the
-        transaction; only a confirmed revocation releases the reservation for that exact ``operation_id``.
+        transaction; only a confirmed revocation transitions the reservation to ``state = 'revoked'`` for that exact
+        ``operation_id``.
 
         Args:
             account: The verified account identifier.
@@ -585,56 +585,46 @@ class GoogleConnectionService:
             PermissionDeniedError: If the account is a staff member.
             ConflictError: If a disconnection is already in progress for this business.
         """
-        old_email: str | None = None
+        old_sub: str | None = None
         old_encrypted: str | None = None
         op_id: str | None = None
         with self._database.connection() as connection:
             business = OwnerService._member_business(connection, account, slug)
             connection.execute("SELECT 1 FROM businesses WHERE id = %s FOR UPDATE", (business.id,))
-            pending: Any = connection.execute(
-                "SELECT account_email_lower, refresh_token_encrypted, updated_at > now() - interval '30 seconds' "
-                "FROM google_account_claims WHERE business_id = %s AND state = 'revoking' LIMIT 1 FOR UPDATE",
+            pending = connection.execute(
+                "SELECT 1 FROM google_account_claims WHERE business_id = %s AND state = 'revoking' LIMIT 1",
                 (business.id,),
             ).fetchone()
             if pending is not None:
-                if pending[2]:
-                    raise ConflictError("A Google disconnection is already in progress.")
-                old_email = str(pending[0])
-                old_encrypted = str(pending[1])
+                raise ConflictError("A Google disconnection is already in progress.")
+            existing: Any = connection.execute(
+                "SELECT account_sub, refresh_token_encrypted FROM google_connections "
+                "WHERE business_id = %s FOR UPDATE",
+                (business.id,),
+            ).fetchone()
+            if existing is not None:
+                old_sub = str(existing[0])
+                old_encrypted = str(existing[1])
                 op_id = str(uuid.uuid4())
-                connection.execute(
-                    "UPDATE google_account_claims SET operation_id = %s, updated_at = now() "
-                    "WHERE account_email_lower = %s AND business_id = %s AND state = 'revoking'",
-                    (op_id, old_email, business.id),
-                )
-            else:
-                existing: Any = connection.execute(
-                    "SELECT account_email, refresh_token_encrypted FROM google_connections "
-                    "WHERE business_id = %s FOR UPDATE",
-                    (business.id,),
+                reserved = connection.execute(
+                    "INSERT INTO google_account_claims "
+                    "(account_sub, business_id, state, operation_id, refresh_token_encrypted, revoked_at) "
+                    "VALUES (%s, %s, 'revoking', %s, %s, NULL) ON CONFLICT (account_sub) DO UPDATE "
+                    "SET state = 'revoking', operation_id = EXCLUDED.operation_id, "
+                    "refresh_token_encrypted = EXCLUDED.refresh_token_encrypted, "
+                    "revoked_at = NULL, updated_at = now() "
+                    "WHERE google_account_claims.business_id = %s AND google_account_claims.state = 'active' "
+                    "RETURNING 1",
+                    (old_sub, business.id, op_id, old_encrypted, business.id),
                 ).fetchone()
-                if existing is not None:
-                    old_email = existing[0].strip().lower()
-                    old_encrypted = str(existing[1])
-                    op_id = str(uuid.uuid4())
-                    reserved = connection.execute(
-                        "INSERT INTO google_account_claims "
-                        "(account_email_lower, business_id, state, operation_id, refresh_token_encrypted) "
-                        "VALUES (%s, %s, 'revoking', %s, %s) ON CONFLICT (account_email_lower) DO UPDATE "
-                        "SET state = 'revoking', operation_id = EXCLUDED.operation_id, "
-                        "refresh_token_encrypted = EXCLUDED.refresh_token_encrypted, updated_at = now() "
-                        "WHERE google_account_claims.business_id = %s AND google_account_claims.state = 'active' "
-                        "RETURNING 1",
-                        (old_email, business.id, op_id, old_encrypted, business.id),
-                    ).fetchone()
-                    if reserved is None:
-                        raise ConflictError("A Google disconnection is already in progress.")
-                    connection.execute("DELETE FROM google_connections WHERE business_id = %s", (business.id,))
+                if reserved is None:
+                    raise ConflictError("A Google disconnection is already in progress.")
+                connection.execute("DELETE FROM google_connections WHERE business_id = %s", (business.id,))
             connection.execute("DELETE FROM google_sign_ins WHERE business_id = %s", (business.id,))
             view = self._view(connection, business.id)
-        if op_id is not None and old_email is not None and old_encrypted is not None:
+        if op_id is not None and old_sub is not None and old_encrypted is not None:
             if self._revoke_stored(old_encrypted):
-                self._finalise_revocation(business.id, old_email, op_id)
+                self._finalise_revocation(business.id, old_sub, op_id)
         return view
 
     def _revoke_stored(self, encrypted: str) -> bool:
@@ -658,22 +648,24 @@ class GoogleConnectionService:
             return False
         return True
 
-    def _finalise_revocation(self, business_id: str, email_lower: str, operation_id: str) -> None:
-        """Release a completed revocation reservation for its exact operation identity.
+    def _finalise_revocation(self, business_id: str, account_sub: str, operation_id: str) -> None:
+        """Record a durable revocation boundary for the exact completed operation identity.
 
         Args:
             business_id: The business that owned the revocation.
-            email_lower: The normalised Google account email.
+            account_sub: The verified Google subject identifier.
             operation_id: The unique operation identity that owns the reservation.
         """
         try:
             with self._database.connection() as connection:
                 set_business(connection, business_id)
                 connection.execute(
-                    "DELETE FROM google_account_claims "
-                    "WHERE account_email_lower = %s AND business_id = %s "
+                    "UPDATE google_account_claims "
+                    "SET state = 'revoked', operation_id = NULL, refresh_token_encrypted = NULL, "
+                    "revoked_at = now(), updated_at = now() "
+                    "WHERE account_sub = %s AND business_id = %s "
                     "AND state = 'revoking' AND operation_id = %s",
-                    (email_lower, business_id, operation_id),
+                    (account_sub, business_id, operation_id),
                 )
         except Exception as exc:  # noqa: BLE001 (reservation is retained for controlled recovery)
-            LOGGER.warning("google revocation reservation could not be released (%s)", type(exc).__name__)
+            LOGGER.warning("google revocation reservation could not be finalised (%s)", type(exc).__name__)

@@ -771,7 +771,16 @@ def test_the_upgrade_changes_no_row_and_no_earlier_right(refunds: Refunds) -> No
     for kind, rows in held.items():
         assert rows <= held_after[kind], kind
     added = {
-        kind: {row for row in rows - held[kind] if row[0] not in set(NEW) | {"google_account_claims"}}
+        kind: {
+            row
+            for row in rows - held[kind]
+            if row[0] not in set(NEW) | {"google_account_claims"}
+            and row[:2]
+            not in {
+                ("google_connections", "account_sub"),
+                ("google_connections", "google_connections_account_sub_check"),
+            }
+        }
         for kind, rows in held_after.items()
     }
     bookings = {"id", "business_id", "reference", "status", "payment_status", "payment_provider", "payment_id"}

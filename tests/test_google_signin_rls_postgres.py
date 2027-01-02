@@ -27,7 +27,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from booking.google import GoogleConnectionService, GoogleGrant, GoogleSetup
-from booking.owner import ConflictError
+from booking.owner import ConflictError, InvalidChangeError
 from postgres import Database, DatabaseSettings
 from scripts import migrate
 
@@ -64,9 +64,11 @@ class _StubOAuth:
         email: str = "Owner@Example.com",
         on_revoke: Callable[[str], None] | None = None,
         revoke_result: bool = True,
+        sub: str | None = None,
     ) -> None:
-        """Configure the email returned on exchange, optional hook during revoke, and revoke outcome."""
+        """Configure the email/sub returned on exchange, optional hook during revoke, and revoke outcome."""
         self.email = email
+        self.sub = sub
         self.revoked: list[str] = []
         self._on_revoke = on_revoke
         self.revoke_result = revoke_result
@@ -77,7 +79,8 @@ class _StubOAuth:
 
     def exchange(self, code: str, verifier: str, return_to: str) -> GoogleGrant:
         """Return a deterministic calendar-enabled grant."""
-        return GoogleGrant(email=self.email, refresh_token=f"refresh-{code}", calendar=True)
+        subject = self.sub if self.sub is not None else f"sub-{self.email.strip().lower()}"
+        return GoogleGrant(email=self.email, sub=subject, refresh_token=f"refresh-{code}", calendar=True)
 
     def revoke(self, refresh_token: str) -> bool:
         """Run optional race hook and record the revoked token."""
@@ -420,17 +423,18 @@ def test_failed_revoke_and_interrupted_finalisation_retain_reservation(
     with pytest.raises(ConflictError):
         _connect(svc_a, google_env.user_a, google_env.slug_a, "code-a-blocked")
 
-    # Once the stale lease expires and Google recovers, retrying disconnect completes revocation and frees the account.
+    # Elapsed time alone must NOT authorize a second disconnect to take over the revoking reservation.
     with psycopg.connect(google_env.owner_url) as conn:
         conn.execute(
-            "UPDATE google_account_claims SET updated_at = now() - interval '1 minute' "
+            "UPDATE google_account_claims SET updated_at = now() - interval '10 minutes' "
             "WHERE business_id = %s AND state = 'revoking'",
             (google_env.biz_a,),
         )
     oauth_a.revoke_result = True
-    svc_a.disconnect(google_env.user_a, google_env.slug_a)
-    _connect(svc_b, google_env.user_b, google_env.slug_b, "code-b-recovered")
-    assert svc_b.connection(google_env.user_b, google_env.slug_b).account_email == "stuck@example.com"
+    with pytest.raises(ConflictError):
+        svc_a.disconnect(google_env.user_a, google_env.slug_a)
+    with pytest.raises(ConflictError):
+        _connect(svc_b, google_env.user_b, google_env.slug_b, "code-b-still-blocked")
 
     # 2. Interrupted finalisation (DB failure after revoke succeeds) -> reservation stays persisted.
     _reset_google_state(google_env.owner_url, google_env.biz_a, google_env.biz_b)
@@ -444,3 +448,47 @@ def test_failed_revoke_and_interrupted_finalisation_retain_reservation(
     svc_a2.disconnect(google_env.user_a, google_env.slug_a)
     with pytest.raises(ConflictError):
         _connect(svc_b2, google_env.user_b, google_env.slug_b, "code-b-int-blocked")
+
+
+def test_delayed_oauth_exchange_rejected_by_durable_revocation_boundary(google_env: GoogleEnv) -> None:
+    """A sign-in started before revocation completes is rejected even after revocation finalises."""
+    _reset_google_state(google_env.owner_url, google_env.biz_a, google_env.biz_b)
+    oauth_a = _StubOAuth(email="delayed@example.com", sub="google-sub-delayed")
+    oauth_b = _StubOAuth(email="delayed@example.com", sub="google-sub-delayed")
+    svc_a = _make_service(google_env.limited_db, oauth_a)
+    svc_b = _make_service(google_env.limited_db, oauth_b)
+
+    _connect(svc_a, google_env.user_a, google_env.slug_a, "code-initial")
+    # Tenant B starts its OAuth sign-in before Tenant A's revocation completes.
+    url_b = svc_b.start(google_env.user_b, google_env.slug_b)
+    state_b = parse_qs(urlparse(url_b).query)["state"][0]
+
+    # Tenant A disconnects and completes revocation, writing a durable state='revoked' boundary.
+    svc_a.disconnect(google_env.user_a, google_env.slug_a)
+
+    # Tenant B's overlapping sign-in must be rejected rather than storing a potentially revoked grant.
+    with pytest.raises(InvalidChangeError):
+        svc_b.finish(google_env.user_b, google_env.slug_b, "code-stale", state_b)
+    assert svc_b.connection(google_env.user_b, google_env.slug_b).connected is False
+
+    # A fresh sign-in started strictly after revocation completes succeeds.
+    _connect(svc_b, google_env.user_b, google_env.slug_b, "code-fresh")
+    assert svc_b.connection(google_env.user_b, google_env.slug_b).account_email == "delayed@example.com"
+
+
+def test_account_identity_enforced_by_sub_across_email_changes(google_env: GoogleEnv) -> None:
+    """Uniqueness and same-account reconnect follow the verified Google sub even if the email changes."""
+    _reset_google_state(google_env.owner_url, google_env.biz_a, google_env.biz_b)
+    oauth_a = _StubOAuth(email="first@example.com", sub="google-sub-stable")
+    oauth_b = _StubOAuth(email="renamed@example.com", sub="google-sub-stable")
+    svc_a = _make_service(google_env.limited_db, oauth_a)
+    svc_b = _make_service(google_env.limited_db, oauth_b)
+
+    _connect(svc_a, google_env.user_a, google_env.slug_a, "code-first")
+    with pytest.raises(ConflictError):
+        _connect(svc_b, google_env.user_b, google_env.slug_b, "code-other-biz")
+
+    oauth_a.email = "renamed@example.com"
+    _connect(svc_a, google_env.user_a, google_env.slug_a, "code-renamed")
+    assert oauth_a.revoked == []
+    assert svc_a.connection(google_env.user_a, google_env.slug_a).account_email == "renamed@example.com"
