@@ -179,7 +179,7 @@ def _seed_tenant(
     conn.execute(
         "INSERT INTO bookings (business_id, service_id, reference, status, starts_at, ends_at, blocked_until, "
         "customer_name, customer_email, manage_token_hash, price_minor) "
-        "VALUES (%s, %s, %s, 'confirmed', %s, %s, %s, 'Sam Customer', 'customer@example.com', %s, 0)",
+        "VALUES (%s, %s, %s, 'confirmed', %s, %s, %s, 'Customer', 'customer@example.com', %s, 0)",
         (biz_id, svc_id, ref, start, end, end, hash_token(token)),
     )
     return biz_id, ref, token
@@ -287,7 +287,8 @@ def test_manage_view_move_cancel_and_isolation_under_nobypassrls(manage_env: Man
     # 2. Move Tenant A's booking to a new slot -> succeeds + sends customer & owner emails.
     new_day = (datetime.now(UTC) + timedelta(days=5)).date()
     moved = manage.move(manage_env.slug_a, manage_env.ref_a, manage_env.token_a, new_day, "11:00")
-    assert moved.starts_at.date() == new_day and moved.starts_at.strftime("%H:%M") == "11:00"
+    local_start = moved.starts_at.astimezone(moved.business.zone)
+    assert local_start.date() == new_day and local_start.strftime("%H:%M") == "11:00"
     assert len(mailer.sent) == 2
 
     # 3. Cancel Tenant A's booking -> succeeds + sends customer & owner emails.
