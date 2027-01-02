@@ -48,9 +48,9 @@ def connect(connection: psycopg.Connection[tuple[Any, ...]], business: str, toke
         token: The value for the encrypted token.
     """
     connection.execute(
-        "INSERT INTO google_connections (business_id, account_email, refresh_token_encrypted, connected_by) "
-        "VALUES (%s, 'owner@example.com', %s, %s)",
-        (business, token, str(uuid.uuid4())),
+        "INSERT INTO google_connections (business_id, account_email, account_sub, refresh_token_encrypted, connected_by) "
+        "VALUES (%s, 'owner@example.com', %s, %s, %s)",
+        (business, f"sub-{secrets.token_hex(6)}", token, str(uuid.uuid4())),
     )
 
 

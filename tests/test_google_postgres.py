@@ -17,7 +17,7 @@ from booking.google import (
     GoogleSetup,
     GoogleUnavailableError,
 )
-from booking.owner import InvalidChangeError, PermissionDeniedError
+from booking.owner import ConflictError, InvalidChangeError, PermissionDeniedError
 from booking.service import NotFoundError
 from postgres import DatabaseUnavailableError
 
@@ -78,7 +78,12 @@ class StandIn:
         self.exchanged.append((code, verifier, redirect_uri))
         if self.fail_with is not None:
             raise self.fail_with
-        return GoogleGrant(refresh_token=f"refresh-{code}", email=self.email, calendar=self.calendar)
+        return GoogleGrant(
+            refresh_token=f"refresh-{code}",
+            email=self.email,
+            calendar=self.calendar,
+            sub=f"sub-{self.email.strip().lower()}",
+        )
 
     def revoke(self, refresh_token: str) -> bool:
         """Record the revocation.
@@ -280,12 +285,12 @@ def test_a_failed_exchange_stores_nothing(rig: Rig, failure: Exception, raised: 
 
 
 def test_without_the_calendar_permission_nothing_is_stored(rig: Rig) -> None:
-    """The grant is ended at Google and the owner is told what to do."""
+    """Nothing is stored, the unsaved grant is left unrevoked, and the owner is told what to do."""
     rig.google.calendar = False
     with pytest.raises(InvalidChangeError, match="permission"):
         rig.connect("one")
     assert rig.one(STORED) is None
-    assert rig.google.revoked == ["refresh-one"]
+    assert rig.google.revoked == []
 
 
 def test_connecting_the_same_account_again_replaces_the_token_without_revoking(rig: Rig) -> None:
@@ -327,16 +332,13 @@ def remove_owner_during_exchange(rig: Rig) -> None:
     rig.google.exchange = exchange  # type: ignore[method-assign]
 
 
-@pytest.mark.parametrize("shared", [False, True])
-def test_a_grant_that_is_not_saved_is_given_back(rig: Rig, second: tuple[str, str], shared: bool) -> None:
-    """Nothing is stored, and Google is told unless another business uses the account."""
-    if shared:
-        rig.connect("other", *second)
+def test_a_grant_that_is_not_saved_is_left_alone(rig: Rig) -> None:
+    """Nothing is stored, and an unsaved grant is not revoked without cross-tenant visibility."""
     remove_owner_during_exchange(rig)
     with pytest.raises(NotFoundError):
         rig.connect("one")
     assert rig.one(STORED) is None
-    assert rig.google.revoked == ([] if shared else ["refresh-one"])
+    assert rig.google.revoked == []
 
 
 def test_without_the_database_an_unsaved_grant_is_left_alone(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -391,16 +393,17 @@ def test_disconnecting_forgets_and_revokes(rig: Rig) -> None:
     assert rig.google.revoked == ["refresh-one"]
 
 
-def test_an_account_shared_by_two_businesses_is_not_revoked_early(rig: Rig, second: tuple[str, str]) -> None:
-    """Revoking ends every grant of that account, so it waits for the last business."""
+def test_an_account_already_connected_to_another_business_is_refused(rig: Rig, second: tuple[str, str]) -> None:
+    """One Google account connects to one business at a time; refusal does not revoke the first business."""
     account, slug = second
     rig.connect("one")
-    rig.connect("two", account, slug)
-    rig.service.disconnect(rig.world.owner, rig.world.slug)
+    with pytest.raises(ConflictError):
+        rig.connect("two", account, slug)
     assert rig.google.revoked == []
-    assert rig.service.connection(account, slug).connected is True
-    rig.service.disconnect(account, slug)
-    assert rig.google.revoked == ["refresh-two"]
+    assert rig.service.connection(rig.world.owner, rig.world.slug).connected is True
+    rig.service.disconnect(rig.world.owner, rig.world.slug)
+    assert rig.google.revoked == ["refresh-one"]
+    assert rig.connect("three", account, slug).connected is True
 
 
 def test_an_unreadable_token_can_still_be_disconnected(rig: Rig) -> None:

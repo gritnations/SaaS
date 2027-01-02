@@ -80,6 +80,11 @@ REFUNDS_GRANTED_TO_APP_API = {
     "refund_progress",
     "retain_payment_notice",
 }
+
+GOOGLE_OPERATIONS = {"claim_google_account"}
+"""The Google account claim operation of 0042. Runs with the owner's rights under ``app.business_id``."""
+
+GOOGLE_GRANTED_TO_APP_API = {"claim_google_account"}
 """The refund functions that ``app_api`` may run. Nothing calls them yet."""
 
 Connection = psycopg.Connection[tuple[object, ...]]
@@ -167,9 +172,9 @@ def make_tenant(connection: Connection) -> Tenant:
         (business, f"invitee-{secrets.token_hex(3)}@example.com", token_hash),
     )
     connection.execute(
-        "INSERT INTO google_connections (business_id, account_email, refresh_token_encrypted, connected_by) "
-        "VALUES (%s, %s, 'gAAAAA-not-a-real-token', %s)",
-        (business, google_email, user),
+        "INSERT INTO google_connections (business_id, account_email, account_sub, refresh_token_encrypted, connected_by) "
+        "VALUES (%s, %s, %s, 'gAAAAA-not-a-real-token', %s)",
+        (business, google_email, f"sub-{secrets.token_hex(6)}", user),
     )
     return Tenant(business, slug, user, booking, reference, checkout, payment, account, token_hash, google_email)
 
@@ -259,7 +264,7 @@ def test_the_schema_holds_exactly_these_functions_and_returns_identifiers_only(
         "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = %s",
         (SCHEMA,),
     ).fetchall()
-    assert {row[0] for row in rows} == FUNCTIONS | REFUND_FUNCTIONS
+    assert {row[0] for row in rows} == FUNCTIONS | REFUND_FUNCTIONS | GOOGLE_OPERATIONS
     rows = [row for row in rows if row[0] in FUNCTIONS]
     assert {row[1] for row in rows} == {"uuid", "boolean"}
     assert all(row[2] for row in rows), "every lookup runs with the owner's rights"
@@ -285,7 +290,9 @@ def test_no_role_may_run_a_lookup_except_the_named_grants(
         for role in ("anon", "authenticated", "public", ROLE)
     }
     assert allowed["anon"] == allowed["authenticated"] == allowed["public"] == []
-    assert {row[0] for row in allowed[ROLE]} == GRANTED_TO_APP_API | REFUNDS_GRANTED_TO_APP_API
+    assert {row[0] for row in allowed[ROLE]} == (
+        GRANTED_TO_APP_API | REFUNDS_GRANTED_TO_APP_API | GOOGLE_GRANTED_TO_APP_API
+    )
     assert owner_connection.execute("SELECT has_schema_privilege(%s, %s, 'USAGE')", (ROLE, SCHEMA)).fetchone() == (
         True,
     )

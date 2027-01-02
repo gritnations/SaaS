@@ -64,6 +64,7 @@ ADDED: dict[str, list[str]] = {
     "refund_history": [],
     "retained_payment_notices": [],
     "refund_gate": ["(t,legacy)"],
+    "google_account_claims": [],
 }
 """The tables that migrations after 0040 add, and what they hold right after the upgrade."""
 
