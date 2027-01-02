@@ -82,8 +82,9 @@ database; see "Deployed state". No other function in `app_private` is granted to
 | `reminder_tests`     | select, insert                                       | Limit on test reminders                               |
 | `email_caps`         | select, update                                       | Monthly email limits per plan                         |
 | `email_usage`        | select, insert, update                               | Emails counted against the limit                      |
-| `google_connections` | select, insert, update, delete                       | A business's Google connection                        |
-| `google_sign_ins`    | select, insert, delete                               | A sign-in under way                                   |
+| `google_connections`    | select, insert, update, delete                       | A business's Google connection                        |
+| `google_sign_ins`       | select, insert, delete                               | A sign-in under way                                   |
+| `google_account_claims` | select, insert, update, delete                       | Active Google account claims and pending revocations  |
 | the refund tables    | none                                                 | Reached only through the operations above (0041)      |
 | `schema_migrations`  | none                                                 | The migration record                                  |
 

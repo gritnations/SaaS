@@ -62,6 +62,7 @@ EXPECTED = {
     "email_usage": {"SELECT", "INSERT", "UPDATE"},
     "google_connections": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "google_sign_ins": {"SELECT", "INSERT", "DELETE"},
+    "google_account_claims": {"SELECT", "INSERT", "UPDATE", "DELETE"},
 }
 REFUND_TABLES = {
     "booking_payments",
