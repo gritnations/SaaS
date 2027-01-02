@@ -280,12 +280,12 @@ def test_a_failed_exchange_stores_nothing(rig: Rig, failure: Exception, raised: 
 
 
 def test_without_the_calendar_permission_nothing_is_stored(rig: Rig) -> None:
-    """The grant is ended at Google and the owner is told what to do."""
+    """Nothing is stored, the unsaved grant is left unrevoked, and the owner is told what to do."""
     rig.google.calendar = False
     with pytest.raises(InvalidChangeError, match="permission"):
         rig.connect("one")
     assert rig.one(STORED) is None
-    assert rig.google.revoked == ["refresh-one"]
+    assert rig.google.revoked == []
 
 
 def test_connecting_the_same_account_again_replaces_the_token_without_revoking(rig: Rig) -> None:

@@ -59,7 +59,7 @@ class GoogleEnv:
 class _StubOAuth:
     """Minimal Google OAuth stub supporting start, finish, and deterministic revoke hooks."""
 
-    def __init__(self, email: str = "Alice@Example.com", on_revoke: Callable[[str], None] | None = None) -> None:
+    def __init__(self, email: str = "Owner@Example.com", on_revoke: Callable[[str], None] | None = None) -> None:
         """Configure the email returned on exchange and an optional hook during revoke."""
         self.email = email
         self.revoked: list[str] = []
@@ -318,8 +318,8 @@ def test_unique_google_account_and_disconnect_revoke_order_under_nobypassrls(goo
             "DELETE FROM google_connections WHERE business_id IN (%s, %s)", (google_env.biz_a, google_env.biz_b)
         )
 
-    oauth_a = _StubOAuth(email="Alice@Example.com")
-    oauth_b = _StubOAuth(email="alice@example.com")
+    oauth_a = _StubOAuth(email="Owner@Example.com")
+    oauth_b = _StubOAuth(email="owner@example.com")
     svc_a = _make_service(google_env.limited_db, oauth_a)
     svc_b = _make_service(google_env.limited_db, oauth_b)
 

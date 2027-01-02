@@ -543,7 +543,11 @@ class GoogleConnectionService:
             self._revoke_stored(existing[0])
         with self._database.connection() as connection:
             business = OwnerService._member_business(connection, account, slug)
-            connection.execute("DELETE FROM google_connections WHERE business_id = %s", (business.id,))
+            if existing is not None:
+                connection.execute(
+                    "DELETE FROM google_connections WHERE business_id = %s AND refresh_token_encrypted = %s",
+                    (business.id, existing[0]),
+                )
             connection.execute("DELETE FROM google_sign_ins WHERE business_id = %s", (business.id,))
             return self._view(connection, business.id)
 

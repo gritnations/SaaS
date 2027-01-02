@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from api.booking import Slug
 from booking.google import GoogleConnection, GoogleUnavailableError
-from booking.owner import InvalidChangeError, PermissionDeniedError
+from booking.owner import ConflictError, InvalidChangeError, PermissionDeniedError
 from booking.service import NotFoundError
 from postgres import DatabaseUnavailableError
 
@@ -106,6 +106,8 @@ def _answer(call: Callable[[], T]) -> T:
         raise HTTPException(status_code=403, detail=str(exc)) from None
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from None
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     except InvalidChangeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     except GoogleUnavailableError as exc:
