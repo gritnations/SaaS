@@ -497,6 +497,7 @@ class GoogleConnectionService:
         try:
             with self._database.connection() as connection:
                 business = OwnerService._member_business(connection, account, slug)
+                connection.execute("SELECT 1 FROM businesses WHERE id = %s FOR UPDATE", (business.id,))
                 pending = connection.execute(
                     "SELECT 1 FROM google_account_claims WHERE business_id = %s AND state = 'revoking' LIMIT 1",
                     (business.id,),
@@ -530,12 +531,14 @@ class GoogleConnectionService:
                     old_encrypted = str(before[1])
                     op_id = str(uuid.uuid4())
                     reserved = connection.execute(
-                        "INSERT INTO google_account_claims (account_email_lower, business_id, state, operation_id) "
-                        "VALUES (%s, %s, 'revoking', %s) ON CONFLICT (account_email_lower) DO UPDATE "
-                        "SET state = 'revoking', operation_id = EXCLUDED.operation_id, updated_at = now() "
+                        "INSERT INTO google_account_claims "
+                        "(account_email_lower, business_id, state, operation_id, refresh_token_encrypted) "
+                        "VALUES (%s, %s, 'revoking', %s, %s) ON CONFLICT (account_email_lower) DO UPDATE "
+                        "SET state = 'revoking', operation_id = EXCLUDED.operation_id, "
+                        "refresh_token_encrypted = EXCLUDED.refresh_token_encrypted, updated_at = now() "
                         "WHERE google_account_claims.business_id = %s AND google_account_claims.state = 'active' "
                         "RETURNING 1",
-                        (old_email, business.id, op_id, business.id),
+                        (old_email, business.id, op_id, old_encrypted, business.id),
                     ).fetchone()
                     if reserved is None:
                         raise ConflictError("A Google disconnection is already in progress. Please try again.")
@@ -587,32 +590,46 @@ class GoogleConnectionService:
         op_id: str | None = None
         with self._database.connection() as connection:
             business = OwnerService._member_business(connection, account, slug)
-            pending = connection.execute(
-                "SELECT 1 FROM google_account_claims WHERE business_id = %s AND state = 'revoking' LIMIT 1",
+            connection.execute("SELECT 1 FROM businesses WHERE id = %s FOR UPDATE", (business.id,))
+            pending: Any = connection.execute(
+                "SELECT account_email_lower, refresh_token_encrypted, updated_at > now() - interval '30 seconds' "
+                "FROM google_account_claims WHERE business_id = %s AND state = 'revoking' LIMIT 1 FOR UPDATE",
                 (business.id,),
             ).fetchone()
             if pending is not None:
-                raise ConflictError("A Google disconnection is already in progress.")
-            existing: Any = connection.execute(
-                "SELECT account_email, refresh_token_encrypted FROM google_connections "
-                "WHERE business_id = %s FOR UPDATE",
-                (business.id,),
-            ).fetchone()
-            if existing is not None:
-                old_email = existing[0].strip().lower()
-                old_encrypted = str(existing[1])
-                op_id = str(uuid.uuid4())
-                reserved = connection.execute(
-                    "INSERT INTO google_account_claims (account_email_lower, business_id, state, operation_id) "
-                    "VALUES (%s, %s, 'revoking', %s) ON CONFLICT (account_email_lower) DO UPDATE "
-                    "SET state = 'revoking', operation_id = EXCLUDED.operation_id, updated_at = now() "
-                    "WHERE google_account_claims.business_id = %s AND google_account_claims.state = 'active' "
-                    "RETURNING 1",
-                    (old_email, business.id, op_id, business.id),
-                ).fetchone()
-                if reserved is None:
+                if pending[2]:
                     raise ConflictError("A Google disconnection is already in progress.")
-                connection.execute("DELETE FROM google_connections WHERE business_id = %s", (business.id,))
+                old_email = str(pending[0])
+                old_encrypted = str(pending[1])
+                op_id = str(uuid.uuid4())
+                connection.execute(
+                    "UPDATE google_account_claims SET operation_id = %s, updated_at = now() "
+                    "WHERE account_email_lower = %s AND business_id = %s AND state = 'revoking'",
+                    (op_id, old_email, business.id),
+                )
+            else:
+                existing: Any = connection.execute(
+                    "SELECT account_email, refresh_token_encrypted FROM google_connections "
+                    "WHERE business_id = %s FOR UPDATE",
+                    (business.id,),
+                ).fetchone()
+                if existing is not None:
+                    old_email = existing[0].strip().lower()
+                    old_encrypted = str(existing[1])
+                    op_id = str(uuid.uuid4())
+                    reserved = connection.execute(
+                        "INSERT INTO google_account_claims "
+                        "(account_email_lower, business_id, state, operation_id, refresh_token_encrypted) "
+                        "VALUES (%s, %s, 'revoking', %s, %s) ON CONFLICT (account_email_lower) DO UPDATE "
+                        "SET state = 'revoking', operation_id = EXCLUDED.operation_id, "
+                        "refresh_token_encrypted = EXCLUDED.refresh_token_encrypted, updated_at = now() "
+                        "WHERE google_account_claims.business_id = %s AND google_account_claims.state = 'active' "
+                        "RETURNING 1",
+                        (old_email, business.id, op_id, old_encrypted, business.id),
+                    ).fetchone()
+                    if reserved is None:
+                        raise ConflictError("A Google disconnection is already in progress.")
+                    connection.execute("DELETE FROM google_connections WHERE business_id = %s", (business.id,))
             connection.execute("DELETE FROM google_sign_ins WHERE business_id = %s", (business.id,))
             view = self._view(connection, business.id)
         if op_id is not None and old_email is not None and old_encrypted is not None:

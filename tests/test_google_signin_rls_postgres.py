@@ -420,6 +420,18 @@ def test_failed_revoke_and_interrupted_finalisation_retain_reservation(
     with pytest.raises(ConflictError):
         _connect(svc_a, google_env.user_a, google_env.slug_a, "code-a-blocked")
 
+    # Once the stale lease expires and Google recovers, retrying disconnect completes revocation and frees the account.
+    with psycopg.connect(google_env.owner_url) as conn:
+        conn.execute(
+            "UPDATE google_account_claims SET updated_at = now() - interval '1 minute' "
+            "WHERE business_id = %s AND state = 'revoking'",
+            (google_env.biz_a,),
+        )
+    oauth_a.revoke_result = True
+    svc_a.disconnect(google_env.user_a, google_env.slug_a)
+    _connect(svc_b, google_env.user_b, google_env.slug_b, "code-b-recovered")
+    assert svc_b.connection(google_env.user_b, google_env.slug_b).account_email == "stuck@example.com"
+
     # 2. Interrupted finalisation (DB failure after revoke succeeds) -> reservation stays persisted.
     _reset_google_state(google_env.owner_url, google_env.biz_a, google_env.biz_b)
     oauth_a2 = _StubOAuth(email="interrupted@example.com", revoke_result=True)
