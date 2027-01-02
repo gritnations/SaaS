@@ -114,7 +114,8 @@ jobs:
             --ignore=tests/test_signup_concurrency_rls_postgres.py \
             --ignore=tests/test_notify_caps_rls_postgres.py \
             --ignore=tests/test_public_booking_look_rls_postgres.py \
-            --ignore=tests/test_manage_links_rls_postgres.py | tee "$RUNNER_TEMP/pytest.log"
+            --ignore=tests/test_manage_links_rls_postgres.py \
+            --ignore=tests/test_google_signin_rls_postgres.py | tee "$RUNNER_TEMP/pytest.log"
           # One test only applies to a database older than 0016. Any other skipped database test is a failure.
           if grep -E '^SKIPPED .*_postgres\.py' "$RUNNER_TEMP/pytest.log" | grep -v "0016 is already applied"; then
             echo "::error::Database tests were skipped. See the lines above."

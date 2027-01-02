@@ -437,7 +437,7 @@ class GoogleConnectionService:
             business = OwnerService._member_business(connection, account, slug)
             setup, return_to = self._ready()
             connection.execute(
-                "DELETE FROM google_sign_ins WHERE expires_at <= now() OR (business_id = %s AND user_id = %s)",
+                "DELETE FROM google_sign_ins WHERE business_id = %s AND (expires_at <= now() OR user_id = %s)",
                 (business.id, account),
             )
             connection.execute(

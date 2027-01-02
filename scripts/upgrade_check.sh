@@ -77,7 +77,7 @@ UPGRADE_TEST_SERVER_URL="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:$por
   "$python" -m pytest -q -rs --tb=short --junitxml="$report" tests/test_upgrade_isolation_postgres.py \
   tests/test_refund_storage_postgres.py tests/test_signup_concurrency_rls_postgres.py \
   tests/test_notify_caps_rls_postgres.py tests/test_public_booking_look_rls_postgres.py \
-  tests/test_manage_links_rls_postgres.py ||
+  tests/test_manage_links_rls_postgres.py tests/test_google_signin_rls_postgres.py ||
   result=$?
 
 record="$work/record.md"
